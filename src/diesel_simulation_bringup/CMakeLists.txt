@@ -17,7 +17,7 @@ install(
     PROGRAMS scripts/make_pcd.py scripts/make_manifest.py scripts/make_nav_map.py
              scripts/set_initial_pose.py scripts/accept.py scripts/tf_relay.py
              scripts/virtual_cdc.py scripts/sim_up.sh scripts/tune_rqt.sh
-             scripts/tune_report.py
+             scripts/tune_report.py scripts/imu_experiment.py
     DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -96,6 +96,12 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     set_tests_properties(virtual_cdc PROPERTIES TIMEOUT 60)
+
+    add_test(
+        NAME imu_experiment
+        COMMAND python3 -m pytest test/test_imu_experiment.py -q
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
 
     # A10：mcu_link 必须从 sim_up.sh 一路透到仿真层（漏转发只会静默退回直连 gz）
     add_test(

@@ -86,6 +86,7 @@ def _assemble(context, share_dir):
             "gui": LaunchConfiguration("gui"),
             "rviz": LaunchConfiguration("rviz"),
             "rviz_config": LaunchConfiguration("rviz_config"),
+            "experiment_zero_noise": LaunchConfiguration("experiment_zero_noise"),
             "x": LaunchConfiguration("x"),
             "y": LaunchConfiguration("y"),
             "yaw": LaunchConfiguration("yaw"),
@@ -254,15 +255,14 @@ def _assemble(context, share_dir):
         parameters=localization_params,
     )
 
-    return [
-        sim_include,
-        lidar_tf,
-        body_tf,
-        point_lio,
-        map_server,
-        localization,
-        OpaqueFunction(function=_initial_pose),
-    ]
+    # A15: replay owns /clock + sensor topics. Starting a second Gazebo world or
+    # bridge would silently merge two publisher streams and invalidate accuracy.
+    replay_only = LaunchConfiguration("replay_only").perform(context) == "true"
+    return (
+        ([] if replay_only else [sim_include])
+        + [lidar_tf, body_tf, point_lio, map_server, localization]
+        + [OpaqueFunction(function=_initial_pose)]
+    )
 
 
 def generate_launch_description():
@@ -279,6 +279,16 @@ def generate_launch_description():
                 "robot",
                 default_value="",
                 description="config/robots/ 下的机器人规格名；留空用目录里唯一的那份",
+            ),
+            DeclareLaunchArgument(
+                "replay_only",
+                default_value="false",
+                description="A15：仅定位节点/静态 TF，不起仿真或桥；/clock 与传感器由 bag 独占",
+            ),
+            DeclareLaunchArgument(
+                "experiment_zero_noise",
+                default_value="false",
+                description="A15：实时仿真将传感器 SDF 噪声置零，回放模式不使用",
             ),
             DeclareLaunchArgument("headless", default_value="false"),
             DeclareLaunchArgument("gui", default_value="false"),
