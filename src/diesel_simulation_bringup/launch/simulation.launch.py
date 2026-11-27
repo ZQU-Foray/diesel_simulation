@@ -27,6 +27,7 @@ from ament_index_python.packages import (
     get_package_prefix,
     get_package_share_directory,
 )
+from diesel_sim_tools.experiment_eval import zero_noise_sdf
 from launch import LaunchDescription
 from launch.actions import (
     AppendEnvironmentVariable,
@@ -190,6 +191,8 @@ def _assemble(context, share_dir):
     )
     gui = LaunchConfiguration("gui").perform(context) == "true"
     headless = LaunchConfiguration("headless").perform(context) == "true"
+    zero_noise = LaunchConfiguration("experiment_zero_noise").perform(context) == "true"
+    robot_sdf = zero_noise_sdf(robot.sdf) if zero_noise else robot.sdf
 
     gz_sim_launch = os.path.join(
         get_package_share_directory("ros_gz_sim"), "launch", "gz_sim.launch.py"
@@ -246,7 +249,7 @@ def _assemble(context, share_dir):
             executable="create",
             arguments=engine_gz.spawn_args(
                 field.name,
-                robot.sdf,
+                robot_sdf,
                 robot.model,
                 LaunchConfiguration("x"),
                 LaunchConfiguration("y"),
@@ -327,6 +330,11 @@ def generate_launch_description():
                 description="无界面跑物理与传感器（服务器默认）",
             ),
             DeclareLaunchArgument("rviz", default_value="false", description="开 RViz"),
+            DeclareLaunchArgument(
+                "experiment_zero_noise",
+                default_value="false",
+                description="A15 实验：仅当前启动的 SDF 传感器噪声置零，不改 A2 默认模型",
+            ),
             DeclareLaunchArgument(
                 "rviz_config",
                 default_value="sim.rviz",

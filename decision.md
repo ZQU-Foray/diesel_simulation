@@ -882,3 +882,101 @@ observability"`。**这是跨仓定位算法的已知限制，主人已拍板接
 `gpu_lidar` 尺寸回 1875×32、`bridge.yaml` 的 `lidar_points` 改回 `PointCloud2`、`point_lio_sim.yaml`
 回 `lidar_type=2` / `scan_line=32` / `timestamp_unit=2`、`localization_sim.launch.py` 恢复 `cloud_tool`
 与 `cloud_topic=/livox/lidar`，即回到旧规则网格快照链路。
+
+## D34 A15 先建立可审计的物理真值采样戳与独立零噪声配置（进行中）
+
+现有 `/sim/pose_info` 虽来自 Gazebo 而非定位算法，但桥接后的 transform header.stamp
+可能是零；`accept.py pio` 会退回接收时的 `/clock`，只能作为历史 A12 口径，不能当作
+A15 运动下的严格时序验证。Livox 插件已有 Gazebo ECM `worldPose(link)` 与该帧采样
+`simTime`，故额外发布 `/sim/lidar_ground_truth` (`geometry_msgs/PoseStamped`)，
+其 map/world 参考系位姿和两路雷达帧使用同一个仿真采样戳；测得的是物理引擎位姿，
+绝不回读 point_lio 或定位输出。真值是雷达 link 位姿；以 profile 外参逆变换得到
+base_footprint，不能把雷达安装偏移直接计入定位误差。IMU 单独由 gz 桥出，
+仍需运行时验证它的戳单调且与此时间基一致。
+
+A15 零噪声开关只在 launch 临时生成机器人 SDF，把已有 sensor Gaussian stddev 置零，
+默认 false 且模型原件不变，保留历史 A2/A12 口径。`gpu_lidar` 是渲染触发器，
+真正点云插件的 GpuRays 无额外随机噪声。物理真值与点云同戳也不能把合成的
+逐点 offset_time 当成真实运动畸变（D32 限制不变）。
+
+零噪声原始 bag `.dsh/experiments/noiseless-177` 复核 175 组 CustomMsg、PointCloud2
+和 ECM 真值严格同戳同帧（点数相同），3537 帧 IMU 采样戳单调；这证明**输入关卡**，
+不代表定位精度通过。五份既有算法输出 bag 的量化结果见 D36。
+
+## D35 A15 录包时钟与回放发布者的唯一性（进行中）
+
+录制由已有 ROS 2 Humble `ros2 bag record --use-sim-time` 实施，不再造自定义
+存储格式；轨迹按 `/clock` 计算的仿真时间执行，拒绝时钟倒退。录制原始
+`/clock`、`/livox/imu`、`/livox/lidar`、`/livox/lidar_points`、
+`/sim/lidar_ground_truth` 与原 `/sim/pose_info`，同时保留基线状态/里程计作
+诊断；每份 bag 写固定控制轨迹、代码提交、SDF/profile/点云模式哈希和运行域。
+回放只选择五路原始话题，**禁止回放历史 estimator 输出**，且发现直播仿真
+仍占用同名话题就拒绝执行。为避免 `--clock` 产生另一个发布者，回放直接选择
+bag 内原 `/clock`；ROS2 Humble 版本已现场查证 `bag play --topics` 与 `bag
+record --use-sim-time` 存在。实际 `ROS_DOMAIN_ID=177` 的零噪声原始 bag（`.dsh/experiments/noiseless-177`，
+生成产物不入 Git）记录 `/clock=8842`、IMU=3537、两路雷达=175/175、
+物理真值=175，真值净位移 **4.8048 m**、静止/运动段 gyro.z 标准差
+`1.93e-13 rad/s`；元数据含类型与 offered QoS。`ROS_DOMAIN_ID=178`
+回放五路输入均收到至少 3 帧，播放器退出码 0。后续五份已有算法输出 bag
+的物理真值误差与 pose_valid 时间线见 D36；此处原始回放回执本身不证明定位精度。
+首次误选
+`ROS_DOMAIN_ID=247` 超 FastDDS 端口允许范围导致仿真节点退出，改用 177
+隔离并按新分区重新验证，不将失败轮当作成功样本。
+
+## D36 A15 单变量离线故障不篡改物理真值（进行中）
+
+用 rosbag2_py `SequentialReader/Writer` 原类型、原 QoS 重写另一个 bag；
+源 bag 原封不动。以首个物理真值的采样时刻为零点，默认窗口 [5,7) s，
+明确提供随机种子与 IMU gyro.z 的 bias/noise 实验数值（**不是实车标定**）；
+雷达断流同一时间窗同时删除 CustomMsg/PointCloud2，遮挡同时按雷达局部坐标
+`x>0` 过滤两路点。/clock、IMU（雷达故障时）、物理真值完全保留。
+初轮四种录包实测：IMU bias 400 帧、noise 400 帧，雷达断流删 40 帧
+（两路各 20）、遮挡改 40 帧。状态/误差的数值只在重播算法输出也经记录后
+报告；`replay_only:=true` 让定位 launch 不启动第二套 Gazebo/桥以免污染输入，
+回放前遇任何同名直播发布者直接拒绝。恢复时序绝不从脚本退出码推断。
+
+现有 `.dsh/experiments/{baseline-179,lidar-drop-eval-180,imu-bias-eval-181,
+imu-noise-eval-182,lidar-occlusion-eval-183}` 五份结果 bag 经本轮脚本与各自
+原始物理真值 bag 重算：基线 point_lio 位移轨迹 `170` 帧、max XY `0.05425 m`，
+定位有效姿态 `829` 帧、max XY `3.7225 m`（尚无可宣称通过的无故障精度基线）。
+IMU bias/noise 和遮挡各有 20 帧故障窗口里程计样本；断流窗口仅 1 帧，
+因此**窗口内漂移 NOT_MEASURED**，绝不能报 0。断流结果 bag 的窗口外
+point_lio max XY 竟达 `419.0783 m`，属于必须排查的异常，不因窗口内一帧
+误差 `0.0313 m` 就算故障精度通过。断流的定位 `pose_valid=false` 首见
+`26.024 s`，比窗口起点迟 `2.020 s`，该 bag **无观测到的后续恢复**；
+其余故障 bag 未在各自故障起点之后观测到 `pose_valid=false`，不得捏造恢复延时。
+这些是既有 bag 的离线结果，未为其追加新仿真回放。A12 的原判据不改：
+从零噪声基线 bag 按首帧刚体对齐、首真值时刻后 [3,13) s 运动段复算
+99 帧 max XY `0.0478861 m`、max yaw `0.332921°`，真值轨迹 `4.80476 m`，
+可与原阈值 `0.05 m`/`0.5°` 和 `1.0 m` 最小位移对照；
+**此离线复算不是运行原 `accept.py pio` 在线门禁**。A2 的原判据
+`10 s` 内误差 `<0.30 m`、`<5°` 不改；基线既有录包定位最大 XY
+`3.72251 m`，故不能据此宣布 A2 通过，且在线收敛时序/朝向仍待原门禁
+核验。三个涉及的 ROS 包 `colcon build` 成功；仓库文件卫生、目录同步、
+依赖方向门禁通过，`ruff`、`black` 针对受控源码通过。CI 自检在只含跟踪文件
+的隔离副本五项故障注入及干净基线全通过；原工作区存在用户未跟踪的
+Ignition 源码档案，其进入自检复制和全仓扫描会污染结果，未修改/删除档案。
+候选消费接口未提供、实车 IMU 噪声/偏置标定缺失，不从模拟数值推断实车能力。
+
+`compare()` 使用独立 source bag 真值时曾漏传 profile 的雷达到车体外参，
+因此发生 `TypeError` 且不会产生有效比较报告。本轮修复并增加同包/独立源
+两个报告路径的行为单测；27 项 I3 单测通过。修复只影响评估转换，不改原始
+数据、既有 A2/A12 阈值或算法参数。
+
+复现命令（先 `source /opt/ros/humble/setup.bash`、`source install/setup.bash`，
+使用空闲的合法 `ROS_DOMAIN_ID`，并确保对应输出路径不存在）：
+
+```bash
+ros2 launch diesel_simulation_bringup simulation.launch.py experiment_zero_noise:=true
+# 另一终端，同样加载 overlay 与 ROS_DOMAIN_ID；无 Nav2/其他 cmd_vel 发布者
+ros2 run diesel_simulation_bringup imu_experiment.py record .dsh/experiments/new-baseline
+ros2 run diesel_simulation_bringup imu_experiment.py check .dsh/experiments/new-baseline
+# 退出 live 仿真后在另一隔离 DDS 域运行；不得同时启动相同话题发布者
+ros2 run diesel_simulation_bringup imu_experiment.py compare .dsh/experiments/new-baseline --output .dsh/experiments/new-eval
+ros2 run diesel_simulation_bringup imu_experiment.py inject .dsh/experiments/new-baseline --output .dsh/experiments/new-drop --fault lidar-drop --start 5 --duration 2 --seed 0
+ros2 run diesel_simulation_bringup imu_experiment.py compare .dsh/experiments/new-drop --output .dsh/experiments/new-drop-eval
+```
+
+`compare` 严格使用输入 bag 的物理真值，生成既有算法输出与状态指标；
+`report` 单独检查同包输出，故障输出跨包比较需走 `compare`。未验证的候选算法
+没有接入，实车噪声参数必须实测校准。

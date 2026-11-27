@@ -104,18 +104,20 @@ diesel_simulation/
     │       └── test_field_assets.py           #   资源断言：插件前缀、地图几何、网格可解析
     ├── diesel_sim_tools/                       # 装配库：引擎调用 / 桥接契约 / profile（D29）
     │   ├── package.xml                        #   ament_cmake + ament_python_install_package
-    │   ├── CMakeLists.txt                     #   安装 Python 包 + 4 个单测
+    │   ├── CMakeLists.txt                     #   安装 Python 包 + A15 同戳校验单测
     │   ├── diesel_sim_tools/
     │   │   ├── __init__.py                    #   导出 AssemblyError
     │   │   ├── errors.py                      #   统一异常：装配输入不合法即启动失败
     │   │   ├── engine_gz.py                   #   gz 启动参数：资源路径 / 世界 / spawn / 真值
     │   │   ├── bridge.py                      #   桥接契约：加载、模板渲染、参数与重映射
     │   │   ├── profile.py                     #   场地与机器人规格读取 + 桥接占位符上下文
+    │   │   ├── experiment_eval.py             #   A15：物理真值/传感器帧同戳核验与外参变换
     │   │   └── lio_eval.py                    #   里程计漂移口径：真值插值 + 刚体对齐（D31）
     │   └── test/
     │       ├── test_engine_gz.py              #   世界/spawn 参数与缺失世界报错
     │       ├── test_bridge.py                 #   占位符缺失/残留、方向符号、契约字段校验
     │       ├── test_profile.py                #   路径解析、视场一致性、ang_bottom 口径
+    │       ├── test_experiment_eval.py        #   A15：缺真值/零戳/错帧拒绝与零噪声隔离
     │       └── test_lio_eval.py               #   插值边界、刚体对齐、延迟不算漂移、真漂移
     ├── diesel_sim_mcu/                        # 过渡桥：上位机侧 RoboLink 会话 ↔ gz 车体（D30）
     │   ├── package.xml                        #   ament_cmake，depend diesel_platform_core
@@ -136,7 +138,7 @@ diesel_simulation/
     │   │   └── pattern.hpp                    #   PatternTable / RangeGrid / SampleFrame 纯核心 API
     │   ├── src/
     │   │   ├── pattern.cpp                    #   角度表加载 + 反深度双线性采样（不连续比 1.25）
-    │   │   └── livox_mid360_system.cpp        #   world 插件：GpuRays 2048×336 渲染线程采样，同帧发 CustomMsg + PointCloud2
+    │   │   └── livox_mid360_system.cpp        #   GpuRays 同帧发两路点云 + Gazebo ECM 独立位姿真值
     │   └── test/
     │       ├── fixtures/
     │       │   └── mini_pattern.csv           #   小型角度表夹具（单测用）
@@ -147,8 +149,8 @@ diesel_simulation/
         ├── package.xml                        #   ament_cmake，exec_depend 上游与自研包
         ├── CMakeLists.txt                     #   安装 launch/config/rviz/models/map + scripts
         ├── launch/
-        │   ├── simulation.launch.py           #   世界 + 机器人 spawn + gz 桥
-        │   ├── localization_sim.launch.py     #   点云转换 + point_lio + 定位服务
+        │   ├── simulation.launch.py           #   世界 + spawn + gz 桥；A15 零噪声仅实验临时 SDF
+        │   ├── localization_sim.launch.py     #   点云 + point_lio + 定位；A15 replay_only 隔离仿真
         │   └── navigation_sim.launch.py       #   定位 + odom→base 补全 + Nav2（A3/A6）
         ├── config/
         │   ├── bridge.yaml                    #   桥接契约：gz 话题模板 + ROS 话题 + expect
@@ -180,6 +182,7 @@ diesel_simulation/
         │   ├── set_initial_pose.py            #   摆位 + 调定位 Relocalize
         │   ├── make_nav_map.py                #   官方栅格 → 导航栅格（清隧道顶投影）
         │   ├── accept.py                      #   A2/A3/A6/A11/A12 运行时验收（ready/a2/a3/link/pio）
+        │   ├── imu_experiment.py              #   A15 /clock 轨迹、故障注入、独立真值回放报告
         │   ├── tf_relay.py                    #   D28：全局 TF 中继进 /diesel/<robot>
         │   ├── virtual_cdc.py                 #   A10：一对 PTY 顶替 USB CDC（双向中继）
         │   ├── sim_up.sh                      #   一键起整链（默认含 Nav2；--tune 调车视图）
@@ -194,6 +197,7 @@ diesel_simulation/
             ├── test_tune_configs.py           #   调车视图话题白名单 + gz GUI 插件名
             ├── test_tune_rqt.py               #   调车 rqt 启动器行为（语法 / 缺包 / 透传）
             ├── test_tune_report.py            #   调车快照：频率/失联判定 + --json 契约
+            ├── test_imu_experiment.py         #   A15：录包合同、回放冲突与独立真值外参回归
             ├── test_mcu_link_launch.py        #   A10：mcu_link 逐层转发 + 桥接契约独占
             └── test_virtual_cdc.py            #   A10：虚拟 CDC 双向字节原样、退出不留链接
 ```
