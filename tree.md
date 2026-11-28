@@ -151,7 +151,7 @@ diesel_simulation/
         ├── launch/
         │   ├── simulation.launch.py           #   世界 + spawn + gz 桥；A15 零噪声仅实验临时 SDF
         │   ├── localization_sim.launch.py     #   点云 + point_lio + 定位；A15 replay_only 隔离仿真
-        │   └── navigation_sim.launch.py       #   定位 + odom→base 补全 + Nav2（A3/A6）
+        │   └── navigation_sim.launch.py       #   定位 + Nav2；透传 A15 实验零噪声开关（默认带噪）
         ├── config/
         │   ├── bridge.yaml                    #   桥接契约：gz 话题模板 + ROS 话题 + expect
         │   ├── fields/
@@ -193,6 +193,7 @@ diesel_simulation/
             ├── test_manifest.py               #   A4：清单契约 + 篡改检测
             ├── test_nav_map.py                #   A3：派生图差异有界 + 通道宽度断言
             ├── test_localization_sim_launch.py  #   L1：launch 必须发 base_footprint -> body
+            ├── test_navigation_sim_launch.py  #   A15：导航→定位→仿真零噪声开关透传回归
             ├── test_navigation_sim_tf_remap.py  #   M12：Nav2 进 namespace 后 tf 话题须拉回绝对名
             ├── test_tune_configs.py           #   调车视图话题白名单 + gz GUI 插件名
             ├── test_tune_rqt.py               #   调车 rqt 启动器行为（语法 / 缺包 / 透传）

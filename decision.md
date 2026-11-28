@@ -1016,3 +1016,48 @@ yaw `5.055°`、最终 `DEGRADED / insufficient observability`，
 或接收时钟 0.04789 m 的离线数掩盖。原默认噪声与该坐标的环境是本次
 条件；尚未隔离定位噪声、初始化和场景可观测性造成的各自贡献。
 日志 `.dsh/a15-navigation-accept-{197,198,199}.log`。
+
+## D38 — A2/A12 扩围诊断：噪声不是单因、快照时间与 A13 契约冲突（2026-11-27）
+
+用户确认扩大上游排查范围（任务 `SIM-UPSTREAM-REPAIR-20261127` v1）；
+`navigation_sim.launch.py` 原本没有将已经存在的 `experiment_zero_noise`
+从导航传给定位→仿真层，现补默认 `false` 的透传并加静态正反向回归。
+不修改原机器人 SDF 或 A2/A12/A13 门限。全部在线试验使用
+`x:=1.0 y:=2.0 yaw:=0.0`、同一控制顺序 `ready --deadline 95` →
+`a2 --duration 70` → `pio --duration 12`、同一源码与起链方式，
+每轮隔离 ROS domain 和 Gazebo partition，使用同戳物理真值与逐帧严格插值：
+
+| 域 / 唯一输入变量 | A2 70 s (XY / yaw) | A12 真值行程 / 最大运动 XY / yaw | 原门禁 |
+|---|---|---|---|
+| 201 / 默认带噪 | 0.202 m / 4.826° | 4.516 m / 0.2354 m / 0.342° | A2 PASS，A12 FAIL |
+| 202 / 仅 SDF 噪声 stddev=0 | 0.092 m / 0.734° | 4.516 m / 4.4064 m / 37.825° | A2 PASS，A12 FAIL |
+| 203 / 默认带噪，仅插件逐点 offset 归零（诊断） | `ready=FAIL`，最终 LOST | 未执行；没有资格报告 A2/A12 | 未测量 |
+
+201/202 的配对样本为 140/141，`unaligned=0`，因此不是空样本
+或无真值伪影；A2 在不同运行/起点曾 FAIL（D37），这两轮 PASS
+不证明跨场景稳定。域 203 的 `ready` 最终因
+`no valid registration during initialization` 失败，虽因早退
+没有后续门禁，但反证「只改 offset 就能简单修好」这一假设。
+**全零 offset 同时违反 README A13 的严格递增、5 µs 网格与覆盖
+[80 ms,100 ms) 公开契约**，故试验结束已撤销源文件和测试改动，
+并重新构建恢复原二进制；不将诊断变体伪装为修复。
+
+定位上游版本另有独立差异：运行工作区 `diesel_ws` 的
+`diesel_localization` 是 11 月 12 日源码/安装二进制（仓提交
+`f48cbaa`），另一个 `diesel_localization` 仓在 11 月 17 日已
+修复不可观方向投影误吞 odom 的 D62（提交 `d4bee6e`）；
+D62 在**较早、不同的雷达实现**上对父/修二进制 A/B 已证明
+前进量 10%→98%，但不能把它的旧数值冒充此次 Livox 插件的
+在线 A2/A12。point_lio 在本次 `/aft_mapped_to_init` 仍直接失败，
+单换定位二进制不会修复 A12。当前插件以一帧 `worldPose` 和单次
+GpuRays 渲染生成整帧点，却给点标注 0…100 ms 逐点采集时间；
+point_lio 按 `curvature` 推进滤波的实现见
+`diesel_ws/src/pb2025_sentry_nav/point_lio/src/laserMapping.cpp`。
+若要同时保持 A13 的原始时间契约和 A12 的精度，需要实际随时间
+采集/渲染或经确认的仿真专用算法语义，不可未经需求决策偷换 A13。
+日志 `.dsh/a15-ab-noisy-201.log`、`.dsh/a15-ab-zero-202.log`、
+`.dsh/a15-snapshot-noisy-203.log`；域 201/202 的启动插件哈希为
+`b6d11c5b7ed08ca5a07fb07602780de3fc00fb41afa9d43fe55b9147d50eb669`，
+域 203 诊断插件为
+`d012c255cf0a0a38581bf7b4e261ada5d482ec0e633932b9e29d30bbc76944a8`，
+实验结束已恢复原哈希。数值受起链随机性影响，单轮数据不作统计保证。

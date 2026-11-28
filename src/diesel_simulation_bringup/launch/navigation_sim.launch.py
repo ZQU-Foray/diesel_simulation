@@ -86,6 +86,7 @@ def _assemble(context, share_dir):
             "gui": LaunchConfiguration("gui"),
             "rviz": LaunchConfiguration("rviz"),
             "rviz_config": LaunchConfiguration("rviz_config"),
+            "experiment_zero_noise": LaunchConfiguration("experiment_zero_noise"),
             "x": LaunchConfiguration("x"),
             "y": LaunchConfiguration("y"),
             "yaw": LaunchConfiguration("yaw"),
@@ -246,6 +247,11 @@ def generate_launch_description():
             DeclareLaunchArgument("headless", default_value="false"),
             DeclareLaunchArgument("gui", default_value="false"),
             DeclareLaunchArgument("rviz", default_value="false"),
+            DeclareLaunchArgument(
+                "experiment_zero_noise",
+                default_value="false",
+                description="A/B 实验：仿真 SDF 传感器零噪声；默认保留带噪模型",
+            ),
             DeclareLaunchArgument(
                 "rviz_config",
                 default_value="sim.rviz",
