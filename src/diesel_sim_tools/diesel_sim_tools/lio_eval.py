@@ -43,6 +43,11 @@ class TruthTrack:
     def __len__(self):
         return len(self._t)
 
+    @property
+    def start_stamp(self):
+        """First available physics-truth timestamp, or None before samples arrive."""
+        return self._t[0] if self._t else None
+
     def push(self, stamp, x, y, yaw):
         if self._t and stamp <= self._t[-1]:
             return False

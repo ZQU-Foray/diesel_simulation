@@ -111,13 +111,13 @@ diesel_simulation/
     │   │   ├── engine_gz.py                   #   gz 启动参数：资源路径 / 世界 / spawn / 真值
     │   │   ├── bridge.py                      #   桥接契约：加载、模板渲染、参数与重映射
     │   │   ├── profile.py                     #   场地与机器人规格读取 + 桥接占位符上下文
-    │   │   ├── experiment_eval.py             #   A15：物理真值/传感器帧同戳核验与外参变换
+    │   │   ├── experiment_eval.py             #   A15：物理真值同戳核验及可信采样时刻/base 外参换算
     │   │   └── lio_eval.py                    #   里程计漂移口径：真值插值 + 刚体对齐（D31）
     │   └── test/
     │       ├── test_engine_gz.py              #   世界/spawn 参数与缺失世界报错
     │       ├── test_bridge.py                 #   占位符缺失/残留、方向符号、契约字段校验
     │       ├── test_profile.py                #   路径解析、视场一致性、ang_bottom 口径
-    │       ├── test_experiment_eval.py        #   A15：缺真值/零戳/错帧拒绝与零噪声隔离
+    │       ├── test_experiment_eval.py        #   A15：物理真值零戳/错帧/乱序/坏姿态拒绝与外参验证
     │       └── test_lio_eval.py               #   插值边界、刚体对齐、延迟不算漂移、真漂移
     ├── diesel_sim_mcu/                        # 过渡桥：上位机侧 RoboLink 会话 ↔ gz 车体（D30）
     │   ├── package.xml                        #   ament_cmake，depend diesel_platform_core
@@ -181,7 +181,7 @@ diesel_simulation/
         │   ├── make_manifest.py               #   地图目录 → manifest.yaml（含 sha256）
         │   ├── set_initial_pose.py            #   摆位 + 调定位 Relocalize
         │   ├── make_nav_map.py                #   官方栅格 → 导航栅格（清隧道顶投影）
-        │   ├── accept.py                      #   A2/A3/A6/A11/A12 运行时验收（ready/a2/a3/link/pio）
+        │   ├── accept.py                      #   A2/A3/A6/A11/A12 在线验收（雷达同戳物理真值、base 外参）
         │   ├── imu_experiment.py              #   A15 /clock 轨迹、故障注入、独立真值回放报告
         │   ├── tf_relay.py                    #   D28：全局 TF 中继进 /diesel/<robot>
         │   ├── virtual_cdc.py                 #   A10：一对 PTY 顶替 USB CDC（双向中继）

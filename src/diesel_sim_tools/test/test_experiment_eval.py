@@ -1,15 +1,17 @@
 # Copyright 2026 ZQU-Foray
 """A15 rejects false truth, invalid clock and mismatched sensor pairs."""
 
+import math
 import pathlib
 import sys
 import xml.etree.ElementTree as ET
+from collections import deque
 from types import SimpleNamespace as NS
 
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from diesel_sim_tools import experiment_eval
+from diesel_sim_tools import experiment_eval, lio_eval
 
 
 def packet(ns=1_000_000_000):
@@ -67,6 +69,80 @@ def test_state_recovery_requires_observed_invalid_to_valid_transition():
 def test_profile_extrinsic_not_fitted_to_estimator():
     x, y, yaw = experiment_eval.base_pose_from_lidar(2.08, 3.0, 0.0, 0.08, 0.0)
     assert (x, y, yaw) == (2.0, 3.0, 0.0)
+
+
+def stamped_truth(ns=1_000_000_000, x=2.08, y=3.0, yaw=0.0):
+    return NS(
+        header=NS(
+            frame_id="map",
+            stamp=NS(sec=ns // 1_000_000_000, nanosec=ns % 1_000_000_000),
+        ),
+        pose=NS(
+            position=NS(x=x, y=y),
+            orientation=NS(x=0.0, y=0.0, z=math.sin(yaw / 2), w=math.cos(yaw / 2)),
+        ),
+    )
+
+
+def test_stamped_base_truth_uses_profile_extrinsic_and_acquisition_time():
+    sample = experiment_eval.stamped_base_truth(
+        stamped_truth(x=2.0, y=3.08, yaw=math.pi / 2),
+        (0.08, 0.0, 0.27962, 0.0, 0.0, 0.0),
+    )
+    assert sample == pytest.approx((1.0, 2.0, 3.0, math.pi / 2))
+    rotated = experiment_eval.stamped_base_truth(
+        stamped_truth(yaw=math.pi / 2),
+        (0.08, 0.0, 0.27962, 0.0, 0.0, math.pi / 2),
+    )
+    assert rotated == pytest.approx((1.0, 2.0, 3.0, 0.0))
+
+
+@pytest.mark.parametrize(
+    "broken", ["zero", "frame", "order", "nan", "quaternion", "tilt"]
+)
+def test_stamped_base_truth_rejects_invalid_measurements(broken):
+    truth = stamped_truth()
+    pose = (0.08, 0.0, 0.27962, 0.0, 0.0, 0.0)
+    previous = None
+    if broken == "zero":
+        truth.header.stamp = NS(sec=0, nanosec=0)
+    elif broken == "frame":
+        truth.header.frame_id = "camera_init"
+    elif broken == "order":
+        previous = 1.0
+    elif broken == "nan":
+        truth.pose.position.x = float("nan")
+    elif broken == "quaternion":
+        truth.pose.orientation.w = 0.0
+    else:
+        pose = (0.08, 0.0, 0.27962, 0.1, 0.0, 0.0)
+    with pytest.raises(experiment_eval.ContractError):
+        experiment_eval.stamped_base_truth(truth, pose, previous=previous)
+
+
+def test_delayed_truth_pairs_original_odom_stamp_and_phase_without_extrapolation():
+    track = lio_eval.TruthTrack()
+    pending = deque(
+        [
+            ("settle", 0.9, (0.0, 0.0, 0.0), 0.01),
+            ("move", 1.05, (1.05, 0.0, 0.0), 0.02),
+            ("stop", 1.15, (1.15, 0.0, 0.0), 0.03),
+        ]
+    )
+    assert experiment_eval.drain_aligned_odometry(pending, track) == ([], 0)
+    track.push(1.0, 1.0, 0.0, 0.0)
+    pairs, skipped = experiment_eval.drain_aligned_odometry(pending, track)
+    assert pairs == [] and skipped == 1 and len(pending) == 2
+    track.push(1.1, 1.1, 0.0, 0.0)
+    pairs, skipped = experiment_eval.drain_aligned_odometry(pending, track)
+    assert skipped == 0 and len(pairs) == 1
+    assert pairs[0][0] == "move" and pairs[0][1] == 1.05
+    assert pairs[0][2] == (1.05, 0.0, 0.0) and pairs[0][4] == 0.02
+    assert pairs[0][3] == pytest.approx((1.05, 0.0, 0.0))
+    assert pending[0][0] == "stop"
+    track.push(1.2, 1.2, 0.0, 0.0)
+    pairs, skipped = experiment_eval.drain_aligned_odometry(pending, track)
+    assert skipped == 0 and pairs[0][0] == "stop" and not pending
 
 
 def test_zero_noise_is_separate_from_unchanged_default_sdf():

@@ -106,3 +106,76 @@ def base_pose_from_lidar(x, y, yaw, offset_x, offset_y):
     """
     c, s = math.cos(yaw), math.sin(yaw)
     return x - c * offset_x + s * offset_y, y - s * offset_x - c * offset_y, yaw
+
+
+def drain_aligned_odometry(pending, truth_track):
+    """Pair queued odometry with truth only after the following truth frame arrives.
+
+    A lidar truth frame is produced at 10 Hz, while odometry can reach the
+    subscriber before the next frame. Immediate interpolation would discard
+    nearly every sample; this queue never extrapolates into unmeasured time.
+    Each pending record is (phase, stamp, pose, latency).
+    """
+    aligned = []
+    skipped = 0
+    while pending:
+        phase, stamp, pose, latency = pending[0]
+        if truth_track.start_stamp is None:
+            break
+        if stamp <= truth_track.start_stamp:
+            # Acquisition predates the first usable truth frame: never extrapolate.
+            pending.popleft()
+            skipped += 1
+            continue
+        truth = truth_track.at(stamp)
+        if truth is None:
+            break
+        pending.popleft()
+        aligned.append((phase, stamp, pose, truth, latency))
+    return aligned, skipped
+
+
+def stamped_base_truth(truth, lidar_pose, *, previous=None):
+    """Convert acquisition-stamped Gazebo lidar world pose to planar base truth.
+
+    Reject missing timestamps, frames, invalid poses and unsupported tilted
+    extrinsics rather than substituting the subscriber's receive-time /clock.
+    The returned sample is (stamp, x, y, yaw) in map/base_footprint.
+    """
+    if truth.header.frame_id != "map":
+        raise ContractError("physics truth must be in map/world frame")
+    stamp = seconds(truth.header.stamp)
+    if previous is not None and stamp <= previous:
+        raise ContractError("non-monotonic physics truth timestamp")
+    if len(lidar_pose) != 6 or any(not math.isfinite(v) for v in lidar_pose):
+        raise ContractError("invalid lidar extrinsic")
+    offset_x, offset_y, _, roll, pitch, offset_yaw = lidar_pose
+    if roll != 0 or pitch != 0:
+        raise ContractError("planar base truth requires level lidar extrinsic")
+    position = truth.pose.position
+    rotation = truth.pose.orientation
+    components = (
+        position.x,
+        position.y,
+        rotation.x,
+        rotation.y,
+        rotation.z,
+        rotation.w,
+    )
+    if any(not math.isfinite(v) for v in components):
+        raise ContractError("non-finite physics truth pose")
+    norm = sum(v * v for v in components[2:])
+    # 1e-3 tolerates float32 transport rounding, not uninitialized rotations.
+    if abs(norm - 1.0) > 1e-3:
+        raise ContractError("invalid physics truth orientation")
+    yaw_lidar = math.atan2(
+        2.0 * (rotation.w * rotation.z + rotation.x * rotation.y),
+        1.0 - 2.0 * (rotation.y * rotation.y + rotation.z * rotation.z),
+    )
+    yaw_base = math.atan2(
+        math.sin(yaw_lidar - offset_yaw), math.cos(yaw_lidar - offset_yaw)
+    )
+    x, y, yaw = base_pose_from_lidar(
+        position.x, position.y, yaw_base, offset_x, offset_y
+    )
+    return stamp, x, y, yaw

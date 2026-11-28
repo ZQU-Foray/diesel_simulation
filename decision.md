@@ -980,3 +980,39 @@ ros2 run diesel_simulation_bringup imu_experiment.py compare .dsh/experiments/ne
 `compare` 严格使用输入 bag 的物理真值，生成既有算法输出与状态指标；
 `report` 单独检查同包输出，故障输出跨包比较需走 `compare`。未验证的候选算法
 没有接入，实车噪声参数必须实测校准。
+
+## D37 — 在线 A2/A12 量具同戳真值返工（2026-11-27）
+
+在线首验使用默认 `x:=6.0 y:=4.0`：`ready` PASS，A2 70 s 最大
+XY `0.659 m`、yaw `5.352°` FAIL；原 `pio --duration 12` 真值走
+`1.351 m`、运动段最大 XY `0.0592 m` FAIL。原 `accept.py` 从
+`/sim/pose_info` 的零 `header.stamp` 回退到**收到时**的 `/clock`，
+运动真值的采样时刻因此不可信；离线 bag 的 `0.0478861 m` 不能代替
+在线门禁。
+
+取舍：不修改 A2 `<0.30 m` / `<5°`、A12 `≤0.05 m` / `≤0.5°`
+与最小 `1 m` 原判据，也不改 diesel_localization/point_lio 参数。
+验收节点订阅已由 Gazebo 插件按扫描采样时刻打戳的
+`/sim/lidar_ground_truth`，复用机器人规格中 `base_footprint→front_mid360`
+外参反算基座位姿；零戳、错误世界帧、乱序、非有限位姿/坏四元数拒绝，
+绝不从接收时钟伪造精度。10 Hz 物理真值常晚于同戳的 odom 到达：
+`pio` 暂存原 stamp 和阶段，等下一真值帧后才插值；不外推，窗口外样本
+计入 `unaligned`。这只修**测量**，不是定位精度调参。
+
+同一 shell 同域启动全链并跑验收以免沙箱跨命令 DDS 通信伪影：
+`ROS_DOMAIN_ID=197`、`navigation_sim.launch.py headless:=true` 默认起点，
+`ready --deadline 90` PASS，`a2 --duration 70` 回执
+`first_ok_delay=0.00`、`samples=34684`、最大 XY `0.630 m`、
+yaw `5.055°`、最终 `DEGRADED / insufficient observability`，
+**原 A2 仍 FAIL**，不能用更正量具声称定位修复。`ROS_DOMAIN_ID=198`
+将起点移至干净走廊 `x:=1.0 y:=2.0 yaw:=0.0` 后，第一次 `pio`
+只有一帧已配对、139 帧到达时尚无下一物理真值，结果
+`NO_ALIGNED_SAMPLE` FAIL；上述等待插值修复后必须重新在线运行，
+不可把空样本当成功。延迟配对后在 `ROS_DOMAIN_ID=199` 相同开阔走廊、
+同一原 `pio --duration 12` 复测：`ready=PASS`；`samples=138`、
+`unaligned=0`、`truth_path_m=4.457`、`truth_timebase=lidar_acquisition_header`，
+运动段最大 XY **`1.0910 m`**、yaw `0.433°`，结果 `MEASURED`
+但 **A12 仍 FAIL**。这次是同戳真值的实测漂移，不能用旧零噪声 bag
+或接收时钟 0.04789 m 的离线数掩盖。原默认噪声与该坐标的环境是本次
+条件；尚未隔离定位噪声、初始化和场景可观测性造成的各自贡献。
+日志 `.dsh/a15-navigation-accept-{197,198,199}.log`。
