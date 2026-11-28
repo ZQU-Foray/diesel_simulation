@@ -12,7 +12,7 @@ ZQU-Foray 的 RMUL 2027 3v3 **场地仿真仓**：在 Gazebo 里搭出赛季场�
 | 编号 | 需求 | 验收口径 |
 |---|---|---|
 | A0 | 场地资产可用 | `diesel_rmul_2027_field` 的世界能在 Gazebo 启动、无报错加载 |
-| A1 | Livox 非重复点云 | `/livox/lidar` 为 `livox_ros_driver2/CustomMsg` **非重复扫描**（官方 mid360 角度表逐点采样，质量见 A13，D32）；同帧伴生 `/livox/lidar_points` PointCloud2 供 `diesel_localization`（它只订 PointCloud2）；nominal **10 Hz**（仿真时间）；`/livox/imu` 配置 `update_rate: 200`，实测随 RTF 缩放 |
+| A1 | Livox 非重复点云 | `/livox/lidar` 为 `livox_ros_driver2/CustomMsg` **非重复方向图案**（官方 mid360 角度表采样；帧内同一位姿快照、时间戳按表合成，质量见 A13、D32/D38）；同帧伴生 `/livox/lidar_points` PointCloud2 供 `diesel_localization`（它只订 PointCloud2）；nominal **10 Hz**（仿真时间）；`/livox/imu` 配置 `update_rate: 200`，实测随 RTF 缩放 |
 | A2 | 定位收敛 | `diesel_localization` 在仿真里 10 s 内状态 OK，位置误差 < 0.30 m、朝向误差 < 5° |
 | A3 | 寻路可达 | Nav2 把机器人从起点送到隧道对侧（净空 0.2495 m 的场地几何）`SUCCEEDED`，且轨迹采样点（≥ 5 Hz）至少一个落在隧道顶投影 x 3.325–3.675 / y 7.06–7.86 内 |
 | A4 | 地图契约 | manifest 哈希与 `diesel_localization` 一致，篡改 1 字节必须拒绝启动 |
@@ -138,15 +138,13 @@ gz-sim 场地世界 (rmul_2027.sdf)
 
 下行有两档：默认档把 `/cmd_vel` 直接桥进 gz，用来跑验收；`mcu_link:=true` 时接上虚拟下位机链路（§3.2），用来验证「上位机 ↔ 下位机」这段接口在仿真里也是真的。
 
-**点云现在有真实扫掠**（D32）：`diesel_sim_livox` 插件按官方 `mid360.csv` 非重复角度表逐点发射线，
-逐点 `offset_time` 落 5 µs 网格、覆盖一帧 0…100 ms，`point_lio` 走 `avia_handler`（`lidar_type: 1`）
-直接消费，不再需要任何假时间字段合成者。
-
-历史留痕（D31，勿删）：D32 之前是 gz `gpu_lidar` 的**瞬时快照**——一帧 60000 条射线在同一时刻、
-同一位姿下渲染完成，`/livox/lidar` 连逐点 `time` 都没有；`ign_sim_pointcloud_tool` 按
-`(point_id % 1875) * 0.1 / 1875` 合成了那个**并不存在**的 0…0.1 s 扫掠，配置里才要用
-`timestamp_unit: 2`（µs）把它压回接近 0（unit=0 实测 5.77 m 直行误差 0.101 m，FAIL）。
-转换器今已退役；**若将来回退到 gpu_lidar 快照链，必须恢复 `timestamp_unit: 2`**。
+**非重复的是扫描方向，不是帧内真实运动扫掠**（D32/D38）：插件按官方 `mid360.csv`
+角度表在同一位姿的 GpuRays 帧快照采样，合成逐点 5 µs 网格的 `offset_time`，
+而非逐点按真实移动位姿重新采样；`point_lio` 的 `avia_handler`（`lidar_type: 1`）
+会消费该时间字段，运动补偿精度仍须按 A12 实测，不得由 A13 时间字段良构推断物理保真或 A12 通过。
+旧规则网格 `gpu_lidar` 链也只采单帧快照，曾由 `ign_sim_pointcloud_tool` 合成并不存在的扫掠；
+该转换器已退役。其 `timestamp_unit: 2` 与 5.766 m A/B 取证属**旧链历史**，见 D31；
+若回退旧链必须同步恢复其配置，不能套用到当前 `CustomMsg` 链。
 
 先验地图与栅格**同源**：两者都从场地网格派生，因此定位与 Nav2 不会各说各话。
 不过两者的**判据不同**：定位吃官方 PGM 的稠密占据面，Nav2 需要底盘可通行栅格，

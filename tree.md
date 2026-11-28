@@ -8,13 +8,13 @@
 
 ```
 diesel_simulation/
-├── README.md                                  # 本仓唯一需求来源（A0–A7 验收表）
+├── README.md                                  # 本仓唯一需求来源（A0–A15 验收表、当前复现入口）
 ├── AGENTS.md                                  # AI / 协作者规范（组织统一版）
 ├── THIRD_PARTY_NOTICES.md                     # 三方来源与许可证归属链
 ├── LICENSE                                    # Apache-2.0 全文（本仓自有代码与文档）
 ├── tree.md                                    # 本文件：目录结构与职责
-├── plan.md                                    # 当前计划与进度（可中断恢复）
-├── decision.md                                # 关键工程决策与取证留痕
+├── plan.md                                    # 顶部当前断点、旧阶段索引与历史档案
+├── decision.md                                # 按 D 编号索引的关键取舍与原始取证
 ├── CODEOWNERS                                 # Review 自动分派（§7.3 要求每仓自带）
 ├── .diesel-layer                               # 层级声明（META）
 ├── .clang-format                              # C/C++ 风格，与 platform/interfaces 同一份
@@ -36,9 +36,9 @@ diesel_simulation/
     │   ├── package.xml                        #   ament_cmake，exec_depend ros_ign_gazebo
     │   ├── CMakeLists.txt                     #   安装 models/worlds/maps/docs/previews
     │   ├── docs/
-    │   │   ├── RMUL_2027.md                   #   场地规格：区域 / 尺寸 / 材质口径
+    │   │   ├── RMUL_2027.md                   #   场地来源、标称尺寸、STEP 现况与旧源机回执
     │   │   └── validation/
-    │   │       └── source_machine.json        #   STEP 复核：源机位姿与相机内参记录
+    │   │       └── source_machine.json        #   STEP 复核与源机测量回执（旧环境）
     │   ├── maps/
     │   │   └── rmul_2027/
     │   │       ├── rmul_2027.pgm              #   官方场地栅格（占据图母本）
@@ -132,7 +132,7 @@ diesel_simulation/
     │   ├── package.xml                        #   ament_cmake，livox_ros_driver2/point_lio QUIET 缺则跳过
     │   ├── CMakeLists.txt                     #   ignition-gazebo6 先于 rclcpp/livox 查找（jsoncpp 目标冲突）
     │   ├── scan_mode/
-    │   │   ├── README.md                      #   角度表来源与口径说明
+    │   │   ├── README.md                      #   官方角度表来源与快照采样时序限制
     │   │   └── mid360.csv.gz                  #   官方角度表 800000 点 = 40 帧 × 20000（line=i%4）
     │   ├── include/diesel_sim_livox/
     │   │   └── pattern.hpp                    #   PatternTable / RangeGrid / SampleFrame 纯核心 API
