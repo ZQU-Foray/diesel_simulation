@@ -61,7 +61,7 @@ Visualization Manager:
         Depth: 5
         Durability Policy: Volatile
         Reliability Policy: Best Effort
-        Value: /livox/lidar
+        Value: /livox/lidar_points
       Size (m): 0.02
       Style: Points
       Color Transformer: AxisColor
