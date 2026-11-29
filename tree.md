@@ -30,7 +30,9 @@ diesel_simulation/
 │       ├── check_style.py                     # 文件卫生门禁：LF / UTF-8 / 末尾单空行
 │       ├── check_tree_doc.py                  # tree.md 与 git ls-files 双向一致
 │       ├── check_layer.py                     # .diesel-layer 层级声明自洽（§6.5）
-│       └── selftest.py                        # 门禁自检：注入缺陷断言三门禁会红
+│       ├── selftest.py                        # 门禁自检：注入缺陷断言三门禁会红
+│       └── tests/
+│           └── test_gate_selftest.py          #   把 selftest.py 挂到 pytest 下（可追溯用例）
 └── src/
     ├── diesel_rmul_2027_field/                 # 场地资源包（纯资产，无运行时节点）
     │   ├── package.xml                        #   ament_cmake，exec_depend ros_ign_gazebo
@@ -218,7 +220,6 @@ diesel_simulation/
 | `map/nav2` | 导航侧栅格（官方图的派生副本 + 差异断言） | 不改官方图；差异必须落在隧道开放段内 |
 | `tools/`（field 包内） | 上游资产生成与审计脚本，供追溯 | 不被安装、不被运行时依赖 |
 | `scripts/ci/` | 仓级门禁脚本，只用标准库 | 不做业务逻辑、不依赖 ROS 环境 |
-| `scripts/ci/tests/` | 门禁自检的测试外壳（把 `selftest.py` 挂到 pytest 下） | 不重复实现门禁逻辑 |
 
 ## 仓级规范文件
 
