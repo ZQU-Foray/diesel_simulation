@@ -3,7 +3,15 @@
      参数口径沿用 SMBU pb2025_robot_description 的 front_mid360 块（见 THIRD_PARTY_NOTICES）：
      32 线 / -7°~+52° / 1875 水平采样 / 20 Hz / 0.1~40 m / 1 cm 噪声。
      雷达高度 0.27962 m 来自 RMUL 2027 场地规格（迁移包 parameters.json，
-     水平雷达需高于 200 mm 高地、低于 270 mm 隧道顶）。 -->
+     水平雷达需高于 200 mm 高地、低于 270 mm 隧道顶）。
+
+     装位口径（decision.md D41）：两个 link 的 <pose> 都是**相对 base_footprint 地面基准**的
+     绝对装位，不是相对机械父级的偏移——chassis 给 0，中心由落地高度决定（实测稳定在
+     0.075 = 车体半高）；front_mid360 给 0.27962，实测世界高度即 0.27962。
+     这与 robot_state_publisher 按 URDF 语义算出的 `base_footprint->chassis->front_mid360`
+     链（0.075 + 0.20462 = 0.27962）结果一致，TF 与物理不再有 7.5 cm 偏差。
+     旧写法把 0.27962 写成相对 chassis 的偏移，落地后雷达实际只有 0.20462 m，
+     比 200 mm 高地还低，与场地规格矛盾。 -->
 <sdf version="1.8">
     <model name="diesel_sim_robot">
         <static>false</static>
@@ -12,7 +20,9 @@
         <link name="base_footprint"/>
 
         <link name="chassis">
-            <pose>0 0 0.075 0 0 0</pose>
+            <!-- 地面基准处给 0：落地后中心稳定在 0.075（车体半高，由碰撞 box 决定），
+                 与碰撞 box 自洽。旧值 0.075 会把装位又抬高一层（D41）。 -->
+            <pose>0 0 0 0 0 0</pose>
             <inertial>
                 <mass>12.0</mass>
                 <inertia>
@@ -51,6 +61,7 @@
         </joint>
 
         <link name="front_mid360">
+            <!-- 相对地面基准的绝对高度：高于 200 mm 高地、低于 270 mm 隧道顶（D41）。 -->
             <pose>0.08 0 0.27962 0 0 0</pose>
             <inertial>
                 <mass>0.2</mass>

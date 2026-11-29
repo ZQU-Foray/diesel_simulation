@@ -75,11 +75,26 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
 
-    # L1：仿真链必须发 `base_footprint -> body`（point_lio 硬编码 body，缺这条定位吃不到帧）
+    # L1 / D40：仿真链必须发 `base_footprint -> body` 与 `base_footprint -> front_mid360`
+    # （point_lio 硬编码 body；RViz 的 Fixed Frame 取雷达帧，缺任一条都只能靠肉眼发现）
+    add_test(
+        NAME simulation_sim_tf
+        COMMAND python3 test/test_simulation_sim_launch.py
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    # D40：定位链不许再发同一对父子（include 了 simulation.launch.py，两处各发一份即拆树）
     add_test(
         NAME localization_sim_tf
         COMMAND python3 test/test_localization_sim_launch.py
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    # D40：decision.md / plan.md 必须与代码同步（编号连续、本轮决策落点、引用路径存在）
+    add_test(
+        NAME doc_trace
+        COMMAND python3 -m pytest test/test_doc_trace_pytest.py -q
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..
     )
 
     # M12：Nav2 进 namespace 后 tf/tf_static 必须拉回绝对名（否则代价地图永远等不到 odom）

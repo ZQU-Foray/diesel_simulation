@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""L1 回归：仿真链必须给 point_lio 的 `body` 帧一条父级（`base_footprint → body`）。
+"""L1 回归：point_lio 的 `body` 帧必须有一条父级（`base_footprint → body`）。
 
-为什么用静态断言、而不是起仿真断言：这条契约一丢，症状是「定位一帧也吃不到、状态冻在
-`INITIALIZING`」，而 `colcon test` 不该为此拉起 gazebo。断言只读 launch 的语法结构，
-能挡住四类回归：
+D40 之后这条 TF 由 `simulation.launch.py` 统一发布（定位链 include 它就够），
+所以本文件只守「定位链不许自己再发一份」这一半；「仿真链必须发这条」由
+`test_simulation_sim_launch.py` / ctest `simulation_sim_tf` 守。两半合起来仍能挡住四类回归：
 
   1. 整条 `base_footprint → body` 静态 TF 消失（L1 原样复发）；
   2. 方向被写成 `body → base_footprint`——tf2 单亲规则会拆树，实测日志
      `Could not find a connection between 'base_footprint' and 'body'`（decision.md D25）；
-  3. `body_tf` 定义了却忘了放进 `LaunchDescription`（静默不启动，症状与 1 相同）；
-  4. 另有一条静态 TF 以 `body` 为父（同一个 frame 两个父，同样断树）。
+  3. `body_tf` 开关丢了（L1 的故障注入无法复现，症状与 1 相同）；
+  4. 同一条边被两处各发一份（同一个 frame 两个父，同样断树，D40）。
+
+为什么用静态断言、而不是起仿真断言：`colcon test` 不该为此拉起 gazebo。
 
 用法：
     python3 test/test_localization_sim_launch.py
@@ -29,8 +31,8 @@ LAUNCH = (
 
 BASE_FRAME = "base_footprint"
 BODY_FRAME = "body"
-TF_NODE_NAME = "body_static_tf"
 TF_EXECUTABLE = "static_transform_publisher"
+BODY_TF_SWITCH = "body_tf"
 
 
 def _calls(tree, func_name):
@@ -104,28 +106,18 @@ def _frames(call):
     return frames
 
 
-def _in_launch_description(tree, variable):
-    """断言变量作为某个动作列表的元素出现（第 3 条：定义了就必须启动）。
+def _declares_argument(tree, name):
+    """`DeclareLaunchArgument("<name>")` 出现过（参数本身不启动任何东西）。
 
-    动作列表有两种合法形态：直接写在 `LaunchDescription([...])` 里，或者由装配函数
-    `return [...]` 返回（D29 之后 launch 用 OpaqueFunction 按规格装配，列表在函数里）。
-    只认这两种，别处的同名列表不算数。
+    D40 之后定位链不再自己发 `base_footprint → body`，只把故障注入开关透传给
+    `simulation.launch.py`；开关一丢，L1 就无法复现，所以仍要断言它还在。
     """
-    lists = []
-    for call in _calls(tree, "LaunchDescription"):
-        lists.extend(node for node in call.args if isinstance(node, ast.List))
-    lists.extend(
-        node.value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Return) and isinstance(node.value, ast.List)
+    return any(
+        call.args
+        and isinstance(call.args[0], ast.Constant)
+        and call.args[0].value == name
+        for call in _calls(tree, "DeclareLaunchArgument")
     )
-
-    for node in lists:
-        for element in node.elts:
-            if isinstance(element, ast.Name) and element.id == variable:
-                return True
-
-    return False
 
 
 def check(launch_path):
@@ -138,51 +130,35 @@ def check(launch_path):
         for call in _calls(tree, "Node")
         if _literal(call, "executable") == TF_EXECUTABLE
     ]
-    body_nodes = [call for call in static_tfs if _literal(call, "name") == TF_NODE_NAME]
 
-    if not body_nodes:
-        problems.append(
-            f"launch 里没有名为 {TF_NODE_NAME} 的 static_transform_publisher："
-            f"point_lio 的 {BODY_FRAME} 帧会没有父级，定位收不到点云（L1）"
-        )
-    elif len(body_nodes) > 1:
-        problems.append(f"{TF_NODE_NAME} 出现了 {len(body_nodes)} 次，只该有一条")
-    else:
-        node = body_nodes[0]
-
-        if _literal(node, "package") != "tf2_ros":
-            problems.append(f"{TF_NODE_NAME} 的 package 必须是 tf2_ros")
-
-        frames = _frames(node) or {}
+    # 4) 定位链不许自己发机体系 TF（D40）：帧名是唯一可判据，所以只在
+    #    `--frame-id` / `--child-frame-id` 上判定。
+    for call in static_tfs:
+        frames = _frames(call) or {}
         parent = frames.get("--frame-id", (None, "<缺失>"))
         child = frames.get("--child-frame-id", (None, "<缺失>"))
+        name = _literal(call, "name") or "<未命名>"
 
-        if parent[0] is not None and parent[0] != BASE_FRAME:
+        if parent[0] == BODY_FRAME:
             problems.append(
-                f"{TF_NODE_NAME} 的父帧是 {parent[1]}，必须是 {BASE_FRAME!r}（方向不可反，D25）"
+                f"{name} 把 {BODY_FRAME} 当父帧：同一个 frame 两个父会拆成两棵互不相连的树"
+                "（tf2 单亲规则，D25）"
+            )
+        elif parent[0] == BASE_FRAME and child[0] == BODY_FRAME:
+            problems.append(
+                f"{name} 又发了一份 {BASE_FRAME} -> {BODY_FRAME}：该条 TF 统一由 "
+                "simulation.launch.py 发布（D40），两处各发一份会让 tf2 收到两个父"
+            )
+        elif child[0] == BODY_FRAME:
+            problems.append(
+                f"{name} 以 {child[1]} 为子帧：{BODY_FRAME} 只该挂在 {BASE_FRAME} 下（D25）"
             )
 
-        if child[0] is not None and child[0] != BODY_FRAME:
-            problems.append(
-                f"{TF_NODE_NAME} 的子帧是 {child[1]}，必须是 {BODY_FRAME!r}（point_lio 硬编码，D56）"
-            )
-
-        if not _in_launch_description(tree, "body_tf"):
-            problems.append(
-                "body_tf 定义了但没有放进 LaunchDescription，起链时不会启动"
-            )
-
-    for call in static_tfs:
-        if _literal(call, "name") == TF_NODE_NAME:
-            continue
-
-        frames = _frames(call) or {}
-
-        if frames.get("--frame-id", (None, ""))[0] == BODY_FRAME:
-            problems.append(
-                f"{_literal(call, 'name') or '<未命名>'} 也把 {BODY_FRAME} 当父帧："
-                "同一个 frame 两个父会拆成两棵互不相连的树（tf2 单亲规则）"
-            )
+    # 3) 故障注入开关必须还在（L1 复现路径）
+    if not _declares_argument(tree, BODY_TF_SWITCH):
+        problems.append(
+            f"launch 里没有声明 {BODY_TF_SWITCH} 参数：L1 的缺帧注入无法复现"
+        )
 
     return problems
 
@@ -198,9 +174,8 @@ def main():
         return 1
 
     print(
-        f"PASS {LAUNCH.name}：{TF_NODE_NAME} 发布 {BASE_FRAME} -> {BODY_FRAME}，"
-        f"{len(_calls(ast.parse(LAUNCH.read_text(encoding='utf-8')), 'Node'))} 个 Node 中无第二条以 "
-        f"{BODY_FRAME} 为父的静态 TF"
+        f"PASS {LAUNCH.name}：不再重复发 {BASE_FRAME} -> {BODY_FRAME}（由 simulation.launch.py "
+        f"统一发布，D40），且保留 {BODY_TF_SWITCH} 故障注入开关"
     )
 
     return 0

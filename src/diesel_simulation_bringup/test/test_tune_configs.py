@@ -7,6 +7,9 @@
 #   1) 手写 .rviz 里的话题名打错 —— RViz 不会报错，只会让那个显示项永远没数据；
 #   2) gui.config 里插件类名写错 —— gz 直接丢掉该面板，窗口里一声不响。
 # 所以这里把「话题白名单」「必需显示项」「已有最小集不许被改动」写成断言。
+# 3) Fixed Frame 指到不存在的帧 —— RViz 不报错，整屏都是空的。纯仿真链
+#    （simulation.launch.py）里没有 `map`，只有机体系，所以 Fixed Frame 取
+#    `front_mid360`（D40）；写回 `map` 会让只起仿真链的人看不到点云。
 # 窗口真的开出来这件事只能在容器里取证，不在本文件的职责范围。
 
 import sys
@@ -17,12 +20,17 @@ import yaml
 
 PKG_DIR = Path(__file__).resolve().parents[1]
 RVIZ_DIR = PKG_DIR / "rviz"
+
+# 两份视图的 Fixed Frame：纯仿真链必然存在的雷达帧（D40）。`map` 只由定位/Nav2 链
+# 发布，只起 simulation.launch.py 时不存在，Fixed Frame 写它等于整屏空白。
+EXPECTED_FIXED_FRAME = "front_mid360"
 GUI_CONFIG = PKG_DIR / "config" / "gui.config"
 
 # 允许出现在 .rviz 里的话题，逐个注明来源。
 ALLOWED_TOPICS = {
     "/robot_description": "robot_state_publisher（simulation.launch.py）",
     "/livox/lidar": "config/bridge.yaml",
+    "/livox/lidar_points": "D32 后 LivoxMid360System 插件同帧直发的 PointCloud2",
     "/livox/imu": "config/bridge.yaml",
     "/cloud_registered": "navigation_sim.launch.py 的 LOAM_INTERFACE_PARAMS",
     "/lidar_odometry": "navigation_sim.launch.py 的 LOAM_INTERFACE_PARAMS",
@@ -40,9 +48,11 @@ ALLOWED_TOPICS = {
 }
 
 # sim.rviz 是验收最小集（A0/A2 的取证口径），显示项不许被顺手改掉。
+# 点云显示项取 `/livox/lidar_points`：D32 之后 `/livox/lidar` 是 CustomMsg，RViz 的
+# PointCloud2 插件读不了（c5a7514 起的口径）。
 SIM_RVIZ_DISPLAYS = {
     ("rviz_default_plugins/TF", None),
-    ("rviz_default_plugins/PointCloud2", "/livox/lidar"),
+    ("rviz_default_plugins/PointCloud2", "/livox/lidar_points"),
     ("rviz_default_plugins/Map", "/map"),
 }
 
@@ -142,16 +152,22 @@ def check_sim_rviz():
             f"期望 {sorted(SIM_RVIZ_DISPLAYS)}，实际 {sorted(pairs)}"
         )
     fixed = manager(config, "sim.rviz").get("Global Options", {}).get("Fixed Frame")
-    if fixed != "map":
-        raise CheckError(f"sim.rviz 的 Fixed Frame 应为 map，实际 {fixed!r}")
+    if fixed != EXPECTED_FIXED_FRAME:
+        raise CheckError(
+            f"sim.rviz 的 Fixed Frame 应为 {EXPECTED_FIXED_FRAME}，实际 {fixed!r}"
+            "（纯仿真链没有 map 帧，点云会整屏看不见，D40）"
+        )
 
 
 def check_tune_rviz():
     config = load_rviz("tune.rviz")
     view = manager(config, "tune.rviz")
     fixed = view.get("Global Options", {}).get("Fixed Frame")
-    if fixed != "map":
-        raise CheckError(f"tune.rviz 的 Fixed Frame 应为 map，实际 {fixed!r}")
+    if fixed != EXPECTED_FIXED_FRAME:
+        raise CheckError(
+            f"tune.rviz 的 Fixed Frame 应为 {EXPECTED_FIXED_FRAME}，实际 {fixed!r}"
+            "（纯仿真链没有 map 帧，点云会整屏看不见，D40）"
+        )
 
     pairs = display_pairs(config, "tune.rviz")
     missing = REQUIRED_TUNE_DISPLAYS - pairs
@@ -218,8 +234,8 @@ def check_gui_config():
 
 
 CHECKS = (
-    ("sim.rviz 仍是验收最小集", check_sim_rviz),
-    ("tune.rviz 结构与话题白名单", check_tune_rviz),
+    ("sim.rviz 仍是验收最小集且 Fixed Frame 落在机体系", check_sim_rviz),
+    ("tune.rviz 结构、话题白名单与 Fixed Frame", check_tune_rviz),
     ("gui.config 结构与插件白名单", check_gui_config),
 )
 

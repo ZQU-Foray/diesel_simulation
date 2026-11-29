@@ -155,7 +155,7 @@ Visualization Manager:
         Shaft Radius: 0.03
   Enabled: true
   Global Options:
-    Fixed Frame: map
+    Fixed Frame: front_mid360
     Background Color: 32; 32; 32
   Tools:
     - Class: rviz_default_plugins/Interact

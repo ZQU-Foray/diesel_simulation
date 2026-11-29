@@ -1079,3 +1079,81 @@ README 是唯一需求来源，保留 A0–A15 原验收数值；修正“真实
 命令标为迁移史料，Livox 表说明同时陈述 Mid-360S 尚未经证实的限制。
 A2/A12/A13 的原阈值和旧回执的来源、日期、适用传感器保持不变；
 本次文档整理不构成新的在线验收、算法修复或旧 PR 状态更新。
+
+## D40 — 机体系 TF 单一来源与 RViz Fixed Frame 取雷达帧（2026-11-29）
+
+**决定**：
+- `base_footprint -> front_mid360` 与 `base_footprint -> body` 两条静态 TF **只由
+  `launch/simulation.launch.py` 发布**（`_static_tf` / `_body_frame_actions`）；
+  `launch/localization_sim.launch.py` 删掉自己那两份（原 `lidar_tf` / `body_tf` 节点），
+  只把 `body_tf` 开关透传给 include，故障注入路径不变。
+- 雷达装位继续只取自 `config/robots/sentry.yaml` 的 `lidar.pose`，`_static_tf` 不写字面量（D29）。
+- `rviz/sim.rviz` 与 `rviz/tune.rviz` 的 `Fixed Frame` 由 `map` 改为 `front_mid360`。
+- 门禁拆成两半：新 ctest `simulation_sim_tf`（`test/test_simulation_sim_launch.py`）守
+  「仿真链必须发两条、装位取自规格」，原 ctest `localization_sim_tf` 改守
+  「定位链不再重复发同一对父子、`body_tf` 开关仍在」。
+
+**理由**：
+- 只起 `simulation.launch.py` 时 TF 树里根本没有机体系：本文件原先一个
+  `static_transform_publisher` 都没有，机体系全靠定位链补。`robot_state_publisher` 又是
+  以 `arguments=[robot.sdf]` 起的（ROS 2 只吃 URDF），所以静态 TF 是唯一来源。
+- RViz 的 Fixed Frame 写 `map`，而 `map` 只由定位/Nav2 链发布。症状是整屏空白却
+  不报错——实测 `ros2 topic hz /livox/lidar_points` 稳定 8.78 Hz、话题全在，
+  唯独 `tf2_echo base_footprint front_mid360` 报
+  `Invalid frame ID "base_footprint" passed to canTransform argument target_frame`。
+  取 `front_mid360` 是因为它在纯仿真链里必然存在（雷达装在本车上）。
+- 两条 TF 必须同源：分别发会让 tf2 收到同一个 child 的两个父，拆成两棵互不相连的树
+  （D25 已实测 `Could not find a connection between 'base_footprint' and 'body'`）。
+
+**顺带修掉的既存偏差**：`test/test_tune_configs.py` 仍断言点云话题是 `/livox/lidar`，
+而 `c5a7514` 起两份 rviz 已改为 `/livox/lidar_points`（D32 后 `/livox/lidar` 是 CustomMsg，
+RViz 的 PointCloud2 插件读不了）。用例跟着改，不改配置——配置才是现行口径。
+
+**同批核实但不改的结论**（避免下次重复排查）：
+- 「车体拖到半空不下落」不能由模型 SDF 解释：无界面 Fortress 实测旧模型与改造模型
+  落地后都是 `chassis z=0.075`、`front_mid360 z=0.2046`，两版都受重力。
+- 「下落极缓慢」是渲染链拖慢墙钟：`/world/rmul_2027/stats` 按 iterations 折算，带
+  Sensors 插件约 1.0× 实时因子，去掉传感器纯物理约 9.5×，物理本身没有被限制。
+- 未改动 `model.sdf`：雷达实际比 `lidar.pose` 的 z 低 7.5 cm 这一既存偏差仍存在，
+  单独评估，不在本次范围。
+
+见 D41：本轮实测发现雷达高度与场地规格矛盾，已按「SDF 为唯一几何来源」修正。
+
+**未覆盖（本仓无可用 GUI 环境）**：宿主 `nvidia-smi` 报 driver not loaded、无 `/dev/dri`，
+Gazebo GUI 报 `Failed to create OpenGL context`，所以「窗口里点云真的可见」只能靠
+TF 与话题的静态取证，需在有 GPU 的机器上补一次。
+
+**另一处环境坑（写进文档省下一次排查）**：用户 shell 是 zsh，`source /opt/ros/humble/setup.bash`
+在 zsh 下 `BASH_SOURCE[0]` 为空，会去当前目录找 `setup.sh` 并报「没有那个文件或目录」；
+zsh 下要用 `setup.sh` / `local_setup.sh` 后缀版本。
+
+## D41 — 雷达装位以地面基准为绝对高度，几何 TF 由 SDF 单一推出（2026-11-29）
+
+**决定**：
+- `models/diesel_sim_robot/model.sdf` 两个 link 的 `<pose>` 一律按**相对 `base_footprint`
+  地面基准的绝对装位**书写：`chassis` 给 `0 0 0`（落地后中心稳定在 0.075 = 车体半高，
+  与碰撞 box 自洽），`front_mid360` 给 `0.08 0 0.27962`（高于 200 mm 高地、低于 270 mm 隧道顶）。
+- 几何链 `base_footprint -> chassis -> front_mid360` **只由 `robot_state_publisher` 从 SDF 推出**；
+  `simulation.launch.py` 只补一条 SDF 里不存在的 `base_footprint -> body`。
+- `sentry.yaml` 的 `lidar.pose` 保持 `0.27962` 不变——它现在与物理一致，不再是「配置口径」。
+
+**为什么必须改**（实测，不是推导）：
+- Humble 的 `robot_state_publisher` 经 `sdformat_urdf` **直接吃 SDF**（早前"rsp 只吃 URDF"的判断
+  是错的）。实测它发布两条静态变换：`base_footprint -> chassis` z=0.075、
+  `chassis -> front_mid360` z=0.20462，合起来 URDF/TF 世界里雷达在 0.27962。
+  而 gz 物理里 `front_mid360` 的实际世界高度只有 **0.20462**——TF 与物理差 7.5 cm。
+- 根因：SDF 里 `front_mid360` 的 pose 在 Fortress 中被解成相对 `base_footprint` 的绝对装位，
+  而 0.27962 当年是照「相对 chassis 的偏移」写的，于是落到地面后雷达比 200 mm 高地还低。
+- 改后实测（无界面 Fortress，独立 spawn 并读 `/world/<world>/pose/info`）：
+  `chassis` z=0.07500、`front_mid360` z=0.27962，与 `sentry.yaml`、上游
+  `parameters.json` 的 279.62 mm 三层一致；TF 链 0.075+0.20462 仍是 0.27962，不再矛盾。
+- 同一次排查还纠正了两条**错误结论**：(a) 「根 link 无质量导致整车 kinematic」——旧模型与
+  改造模型实测都受重力落地；(b) 早前推算的「底盘中心 0.095、雷达 0.3746」口径整体错误，
+  以 `pose/info` 实测为准。
+
+**风险与代价**：雷达抬高 7.5 cm 会改变扫描平面——A2/A12/A15 的历史回执与新回执不能直接
+比大小，重测前必须视为不同量具。已知 `chassis` 若保留 0.075 会叠加成 0.15，故给 0。
+
+**遗留**：`base_footprint` 是空壳根 link，`kdl_parser` 会报
+`The root link base_footprint has an inertia specified in the URDF` 警告（kdl 不支持带惯量的根
+link）。当前不影响发布，是否补一个零质量 dummy 根另议。

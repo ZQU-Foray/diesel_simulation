@@ -3,6 +3,30 @@
 > 状态：`[x]` 已完成并有可追溯回执 · `[~]` 进行中 · `[ ]` 未开始。
 > 任意时刻中断后从这里恢复。旧阶段回执均保留其当时版本，不覆盖顶部当前断点。
 
+## 仿真链 TF 与 RViz 视图修复（2026-11-29，代码与门禁已完成，在线取证待补）
+
+任务 `SIM-SIM-TF-FRAME-20261128` v1 经用户确认；只修「只起仿真链时 TF 树缺机体系」与
+「RViz Fixed Frame 指向不存在的 `map` 帧」两件事，决策见 `decision.md` D40。
+
+- [x] 机体系 TF 改由 `simulation.launch.py` 单一发布（`base_footprint -> front_mid360`
+      取自 `config/robots/sentry.yaml` 的 `lidar.pose`；`base_footprint -> body` 六分量
+      `0.0`，`body_tf:=false` 仍可复现 L1）；`localization_sim.launch.py` 删掉重复的两条。
+- [x] `sim.rviz` / `tune.rviz` 的 Fixed Frame 改为 `front_mid360`；`test_tune_configs.py`
+      同步修正 `c5a7514` 起就过期的点云话题断言（`/livox/lidar` -> `/livox/lidar_points`）。
+- [x] 门禁：新 ctest `simulation_sim_tf` 守仿真侧两条 TF 与外参来源，`localization_sim_tf`
+      改守定位链去重与故障注入开关；`bringup` 验证组 4 项 pytest 通过。
+- [ ] 在线取证（验收条件①③④的「窗口里确实可见」部分）：宿主 GLX 不可用
+      （`nvidia-smi` 报 driver not loaded、无 `/dev/dri`，GUI 报 `Failed to create OpenGL
+      context`），需在有 GPU 的机器上补 `tf2_echo base_footprint front_mid360` 与点云目视回执。
+- [x] 雷达装位与 TF 对齐（D41）：实测 `robot_state_publisher` 会从 SDF 推出
+      `base_footprint -> chassis -> front_mid360`，而 gz 里雷达实际只有 0.20462 m；按
+      「SDF 为唯一几何来源」把 `chassis` pose 置 0、`front_mid360` pose 写地面基准绝对高度
+      0.27962，实测落地后 0.075 / 0.27962，与 `sentry.yaml`、`parameters.json` 一致；
+      launch 只补 `base_footprint -> body`。
+- [ ] 雷达抬高 7.5 cm 改变扫描平面：A2/A12/A15 需重测，旧回执不能与新回执比大小（D41）。
+- [ ] `base_footprint` 仍是空壳根 link，`kdl_parser` 报根 link 带惯量警告；是否补零质量
+      dummy 根另议（D41 遗留）。
+
 ## 文档整理（2026-11-28，文档与门禁已完成）
 
 任务 `SIM-DOC-CLEANUP-20261128` v1 经用户确认；只整理六份 Markdown，
