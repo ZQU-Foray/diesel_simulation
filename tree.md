@@ -192,7 +192,10 @@ diesel_simulation/
             ├── test_pcd_align.py              #   A5：点云投影 vs 官方地图 IoU
             ├── test_manifest.py               #   A4：清单契约 + 篡改检测
             ├── test_nav_map.py                #   A3：派生图差异有界 + 通道宽度断言
-            ├── test_localization_sim_launch.py  #   L1：launch 必须发 base_footprint -> body
+            ├── test_localization_sim_launch.py  #   D40：定位链不得重复发 base_footprint -> body
+            ├── test_simulation_sim_launch.py  #   D40/D41：仿真链只补 body 帧，几何链由 SDF 推出
+            ├── test_doc_trace.py              #   decision.md / plan.md 投影门禁本体（可单独跑）
+            ├── test_doc_trace_pytest.py       #   同一份 check() 的 pytest 外壳 + 反例
             ├── test_navigation_sim_launch.py  #   A15：导航→定位→仿真零噪声开关透传回归
             ├── test_navigation_sim_tf_remap.py  #   M12：Nav2 进 namespace 后 tf 话题须拉回绝对名
             ├── test_tune_configs.py           #   调车视图话题白名单 + gz GUI 插件名

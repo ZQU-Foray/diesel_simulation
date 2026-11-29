@@ -91,9 +91,11 @@ if(BUILD_TESTING)
     )
 
     # D40：decision.md / plan.md 必须与代码同步（编号连续、本轮决策落点、引用路径存在）
+    # 直接跑 test/ 下的文件：ctest 会先在 build/ 目录反射一遍测试名再执行，
+    # 相对路径此时不再指向源码树（曾因此让 CI 报 "file or directory not found"）。
     add_test(
         NAME doc_trace
-        COMMAND python3 -m pytest test/test_doc_trace_pytest.py -q
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/test_doc_trace_pytest.py
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..
     )
 
