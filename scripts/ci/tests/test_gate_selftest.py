@@ -24,6 +24,7 @@ def test_all_injected_defects_are_caught():
         capture_output=True,
         text=True,
         timeout=600,
+        check=False,
     )
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
