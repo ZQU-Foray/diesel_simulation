@@ -331,13 +331,25 @@ I9（组织规则同步）见 D14/D15；许可证见 D19。
 ## M2 地图与定位契约（A4 / A5）
 
 - [x] **I4 PCD + manifest**：
-      `scripts/make_pcd.py` 三角面格点采样 0.08 m → 102433 点 / 1229370 字节；
-      `scripts/make_manifest.py` 生成 `map/rmul_2027/manifest.yaml`（pcd sha256 `7915f37f…fdc775`、
+      `scripts/make_pcd.py` 三角面格点采样 0.08 m → **51396 点 / 616924 字节**
+      （issue #17 后只采场内看得见的面，见 D33；修复前为 102433 点 / 1229370 字节）；
+      `scripts/make_manifest.py` 生成 `map/rmul_2027/manifest.yaml`（pcd sha256 `a01b7012…483c2f`、
       grid sha256 `cbc170a5…31801`）；
-      `test/test_pcd_align.py` → **IoU 0.9331**（门槛 0.90）；
+      `test/test_pcd_align.py` → **IoU 0.9335**、场地平面以下 0 点、围墙外表面 682 点 ≤ 700
+      （门槛调到 0.93，三条断言一起锁质量）；
       `test/test_manifest.py` → PASS；
-      容器内用真实 `diesel_localization` 验证：正例 `地图版本 1.0.0，102433 点，栅格 512x352`，
+      容器内用真实 `diesel_localization` 验证：正例 `地图版本 1.0.0，51396 点，栅格 512x352`，
       篡改 1 字节后 `栅格 sha256 不匹配`。
+
+- [x] **I18 先验图可见性裁剪**（issue #17，分支 `fix/pcd-visible-surface`）：
+      `make_pcd.py` 加面级判据 `surface_visible`（底面丢 / 顶面留 / 竖直面沿法线外推
+      0.12 m 看落点是否场内）+ 采样高度裁剪 `FIELD_SURFACE_Z` + 分层基准解耦
+      `LAYER_ORIGIN`；三条判据与「为什么不清零外表面」的理由记在 D33。
+      回执：51396 点、IoU 0.9335（不低于修复前 0.9331）、底面 0 点、外表面 7345 → 682 点、
+      耗时 1.9 s、零新增依赖。另留 `--strict-visibility` 逐点射线模式（整场十几分钟，非默认）。
+      `test_pcd_align.py` 门槛 0.90 → 0.93，并新增「底面 0 点」「外表面 ≤ 700」两条断言；
+      `map/rmul_2027/rmul_2027.pcd` 与 `manifest.yaml` 的 pcd sha256 同步更新。
+      待补：容器内用真实 `diesel_localization` 重测 issue #17 的 0.2 m 初值偏置用例。
 
 ## M3 机器人 / 桥 / 点云时序（A1）
 
