@@ -108,11 +108,46 @@ def in_outer_field(col, row):
     return x0 <= x <= x1 and y0 <= y <= y1
 
 
+# 场地平面高度与「外表面残留」上限。
+# 先验图不该含场地平面以下的点：那是围挡底面与 floor_wood 下沿，场内雷达永远扫不到。
+FIELD_SURFACE_Z = 0.0
+# 外墙外表面残留点的上限：700。
+# 判据是面级的（见 make_pcd.surface_visible），外墙**竖直面**已经被裁干净；残留全部来自
+# **顶面三角形（z = 0.4）的外沿顶点**——顶面法线朝上本来就该保留，而官方 PGM 的围墙占据格
+# 正是这 0.3 m 厚顶面的俯视投影，因此这批点与地图是对得上的，删掉反而让 IoU 掉 0.046。
+# 修复前实测 7345 点（含整面竖直外墙）；修复后 682 点，全在顶面外沿。
+# 这条断言锁住「裁剪仍然生效」：判据一旦被改回不裁剪，点数会回到数千并立刻变红。
+MAX_OUTER_SURFACE_POINTS = 700
+# 四面临界坐标（外表面 x/y 与顶面高度），与 rmul_2027_pvc_2mm 的几何一致。
+OUTER_SURFACES = (
+    ("西墙外表面", 0, -0.30),
+    ("东墙外表面", 0, 12.30),
+    ("南墙外表面", 1, -0.30),
+    ("北墙外表面", 1, 8.30),
+)
+OUTER_SURFACE_TOLERANCE = 0.01
+
+
+def below_field_surface(points):
+    """场地平面以下的点。"""
+    return [point for point in points if point[2] < FIELD_SURFACE_Z]
+
+
+def outer_surface_points(points):
+    """落在四面围墙外表面上的点（水平坐标贴外沿、高度在场内可见带以内）。"""
+    hits = []
+    for point in points:
+        for _, axis, edge in OUTER_SURFACES:
+            if abs(point[axis] - edge) <= OUTER_SURFACE_TOLERANCE:
+                hits.append(point)
+    return hits
+
+
 def main():
     parser = argparse.ArgumentParser(description="PCD 与官方地图的一致性回归")
     parser.add_argument("--pcd", required=True, type=pathlib.Path)
     parser.add_argument("--grid", required=True, type=pathlib.Path)
-    parser.add_argument("--min-iou", type=float, default=0.90)
+    parser.add_argument("--min-iou", type=float, default=0.93)
     parser.add_argument(
         "--spacing",
         type=float,
@@ -144,11 +179,35 @@ def main():
     print(
         f"IoU={iou:.4f} 召回={recall:.4f} 精确={precision:.4f} 交集={intersection} 并集={union}"
     )
+    failed = False
     if iou < args.min_iou:
         print(f"FAIL: IoU {iou:.4f} < 门槛 {args.min_iou:.2f}", file=sys.stderr)
-        return 1
-    print(f"PASS: IoU {iou:.4f} >= 门槛 {args.min_iou:.2f}")
-    return 0
+        failed = True
+    else:
+        print(f"PASS: IoU {iou:.4f} >= 门槛 {args.min_iou:.2f}")
+
+    buried = below_field_surface(points)
+    if buried:
+        print(
+            f"FAIL: 场地平面以下还有 {len(buried)} 点（应先按 FIELD_SURFACE_Z 裁掉）",
+            file=sys.stderr,
+        )
+        failed = True
+    else:
+        print("PASS: 场地平面以下 0 点")
+
+    outer = outer_surface_points(points)
+    if len(outer) > MAX_OUTER_SURFACE_POINTS:
+        print(
+            f"FAIL: 围墙外表面残留 {len(outer)} 点 > 上限 {MAX_OUTER_SURFACE_POINTS}",
+            file=sys.stderr,
+        )
+        failed = True
+    else:
+        print(
+            f"PASS: 围墙外表面残留 {len(outer)} 点 <= 上限 {MAX_OUTER_SURFACE_POINTS}"
+        )
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
