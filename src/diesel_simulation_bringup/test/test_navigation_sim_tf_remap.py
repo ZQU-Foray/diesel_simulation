@@ -75,6 +75,15 @@ def _node_assignments(tree: ast.Module) -> dict[str, ast.Call]:
     return found
 
 
+def test_nav2_tf_relay_remapped():
+    """pytest 入口：与 `main()` 同口径。
+
+    本文件是独立脚本，`python3 -m pytest` 本来收集不到用例——于是用例数为 0 时
+    也算通过，门禁形同虚设。这里显式给一个用例，让两条路径都能真的失败。
+    """
+    assert main() == 0
+
+
 def main() -> int:
     tree = ast.parse(LAUNCH.read_text(encoding="utf-8"))
     nodes = _node_assignments(tree)
