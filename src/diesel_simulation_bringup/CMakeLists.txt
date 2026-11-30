@@ -89,6 +89,14 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
 
+    # D60：`/map` 的发布者与它的 lifecycle manager 必须同命名空间
+    # （名字对不上时 map_server 永不 configure，/map 静默零发布）
+    add_test(
+        NAME navigation_sim_map_namespace
+        COMMAND python3 test/test_navigation_sim_launch.py
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
     # A10：虚拟 CDC 必须逐字节透传（改写字节会让 RoboLink 的 CRC 以极难定位的姿态失败）
     add_test(
         NAME virtual_cdc
