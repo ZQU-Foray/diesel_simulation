@@ -3,15 +3,74 @@
 > 状态：`[x]` 已完成并有可追溯回执 · `[~]` 进行中 · `[ ]` 未开始。
 > 任意时刻中断后从这里恢复。
 
-## 当前断点（2026-11-16）
+## 当前断点（2026-11-30）
 
-分支 `fix/point-lio-sim-timing`（起自 `origin/dev` = `92709bb`）。M15 已全部落地：
-六个逻辑提交已推送，**PR #15 已开到 `dev`**
-（<https://github.com/ZQU-Foray/diesel_simulation/pull/15>），
-**CI 8/8 全绿**（run `43878944271` @ `d460d4f`），PR `MERGEABLE` / `CLEAN`。
-下一步：由主人决定合并；合并后再看 I31（先验图配准退化，属 `diesel_localization` 仓）。
-本轮**没有**改任何定位/导航参数，也**没有**改上游 vendored 仓（`pb2025_sentry_nav` /
-`point_lio` submodule / `ign_sim_pointcloud_tool`）。
+分支 `fix/nav2-map-server-ns`（起自 `dev` = `0860598`）。修 I17（`/map` 从未发布）：
+代码与门禁已落盘，**开窗回执（`/map` 真出图）待容器**，见 M16。
+
+> 上一轮断点（2026-11-16，分支 `fix/point-lio-sim-timing`）：M15 已全部落地，
+> 六个逻辑提交已推送，**PR #15 已开到 `dev`**
+> （<https://github.com/ZQU-Foray/diesel_simulation/pull/15>），
+> **CI 8/8 全绿**（run `43878944271` @ `d460d4f`），PR `MERGEABLE` / `CLEAN`。
+> 由主人决定合并；合并后再看 I31（先验图配准退化，属 `diesel_localization` 仓）。
+> 那一轮**没有**改任何定位/导航参数，也**没有**改上游 vendored 仓（`pb2025_sentry_nav` /
+> `point_lio` submodule / `ign_sim_pointcloud_tool`）。
+
+## M16 `/map` 静默零发布：map_server 与它的 lifecycle manager 命名空间错配（2026-11-30，分支 `fix/nav2-map-server-ns`）
+
+决策见 `decision.md` D60；对应 I17。
+
+现象：整链起得来、Gazebo 正常、点云正常，RViz 的 `Map` 显示项**空白**，无任何报错。
+
+- [x] 定性：`map_server` 挂了 `namespace=robot_namespace`（落在 `/diesel/sentry`），
+      `lifecycle_manager_map` 漏挂（落在根），`node_names=["map_server"]` 于是让 manager
+      去 configure 根上的 `/map_server`——那里没有节点，`map_server` 永远停在
+      `unconfigured`、`/map` 零发布。上游 `diesel_map_server` 只发 `localization/map_meta`、
+      不发 `OccupancyGrid`，所以没有第二个发布者兜底。
+- [x] 修法：`map_server` 不挂 `namespace`、`topic_name: "/map"`（跨机共享资源留根，
+      与 D27 第 3 条同口径）；`lifecycle_manager_map` 同样留根、`node_names: ["/map_server"]`
+      （lifecycle 按**全名**找节点）。
+- [x] 回归 `test/test_navigation_sim_launch.py`：真执行 `generate_launch_description()`
+      + 装配函数，按 launch 自己的 `PushRosNamespace`/`prefix_namespace` 展开全名，断言
+      发布者在根、话题是 `/map`、manager 的 `node_names` 逐字命中、这一对仍在受
+      `start_nav2` 控制的 `TimerAction` 里。注册为 ctest `navigation_sim_map_namespace`。
+      **反向取证**：把 launch 退回修前版本跑同一用例 → 4 条 FAIL（topic 是 `map`；
+      发布者 `/diesel/sentry/map_server`；manager 要管 `/map_server`；两者命名空间不同）。
+- [x] `rviz/tune.rviz` 的 Nav2 三话题改绝对名：`/diesel/sentry/{global_costmap/costmap,
+      local_costmap/costmap, local_costmap/published_footprint}`。原来写的
+      `/local_costmap/costmap` 在 RViz 里被解析成根上的全局名，订阅一个不存在的绝对名，
+      同样是静默空白（I11 的「`/map` 是否双发布、每项是否有数据」因此有了结论）。
+- [x] `test/test_tune_configs.py` 补一条：用 `ast` 从 `navigation_sim.launch.py` 读出
+      `robot_namespace` 的字符串默认值，断言 tune.rviz 里那三条话题正好等于
+      `<robot_namespace>/<相对名>`。换机器人改默认值时若忘改 rviz，门禁会失败。
+- [x] 回归的可移植性：一条要真装配描述树的用例绕不开 `launch_ros`，而调用方未必
+      source 过 ROS（CI 的 `colcon test` 会，`dev_task` 的验证命令与裸 shell 里的
+      `pytest` 不会）。原先写在用例文件里的 `pytest_configure` 永远不会被调用——
+      pytest 是在**收集阶段**才 import 用例文件的，`pytest_configure` 早已触发完，
+      写错了也不报错、只静默失效。改为同目录 `conftest.py` 收集前判定：缺
+      `launch_ros` / `diesel_sim_tools` 就 source `/opt/ros/humble/setup.bash` 后
+      **整进程重跑一次**（`REEXEC_ENV` 防递归），退出码取子进程的。只 source 发行版、
+      不 source 工作区 `install/`（否则 arm 会测 install 里的旧副本）。
+      直接 `python3 test_xxx.py` 时由 `__main__` 调同一个函数。
+      四种调用环境（裸 pytest / 裸直跑 / source 过 ROS / source 过 ROS+install）全绿。
+- [x] 补一个**门禁真空**：`test_tune_configs.py` 与 `test_navigation_sim_tf_remap.py`
+      是 argparse 式脚本，`python3 -m pytest` 收集不到用例，于是验证组在
+      `test_count=0` 时也算通过（实测确实如此）。各补一个与 `main()` 同口径的
+      `test_*` 入口，现在三份文件共 3 个用例，退化成 0 就会红。
+- [x] 门禁回执：`ctest`（.dsh-tmp 一次性 build 目录）**11/11 通过**（含新增
+      `navigation_sim_map_namespace`，2.1 s）；`check_style` / `check_tree_doc`
+      （144 文件 / 46 目录）/ `check_layer` / `ruff` / `black` 全绿；
+      `pytest` 三用例 3 passed、`test/` 全目录 5 passed。
+- [x] `scripts/ci/selftest.py` 修掉一个**与本次修复无关但会挡住所有提交**的缺陷：
+      `tempfile.TemporaryDirectory()` 的默认位置被沙箱重定向成仓库根，而副本目录就建在
+      `REPO_ROOT` 下，于是副本把自己再复制一遍，递归到 `Errno 36`；`IGNORE_DIRS` 又没含
+      `.dsh-tmp`。改成显式 `dir=REPO_ROOT/".dsh-tmp"` 并把 `.dsh-tmp` 加进忽略清单与
+      `.gitignore`。复跑：5 条注入全被拦下、干净副本三门全绿（`exit 0`）。
+- [ ] **开窗回执待容器**：起整链后 `ros2 topic info /map` 应有 1 个发布者
+      （`/map_server`）且生命周期为 `active`；`rviz/tune.rviz` 的
+      `global_costmap` / `local_costmap` / `footprint` 三项应出图。这是 A3/A6 的
+      前置条件——修前 `accept.py` 能在 `bt_navigator` 里「PASS」只是因为代价地图有
+      静态层，而静态层吃的是 `map/nav2/*.yaml`，不是 `/map`。
 
 ## M15 点云时序取证与里程计漂移量具（2026-11-16，分支 `fix/point-lio-sim-timing`）
 
@@ -426,7 +485,9 @@ I9（组织规则同步）见 D14/D15；许可证见 D19。
       - `TF` 打开 `Show Names`，一眼看出 `map→odom→base_footprint→front_mid360` 断在哪；
       - `/cloud_registered`（`loam_interface` 输出）与 `/lidar_odometry`；
       - `/map` 与派生导航栅格 `rmul_2027_nav` 叠看（D16 的清隧道要在图上可验）；
-      - `local_costmap/costmap`、`global_costmap/costmap`、`/local_costmap/published_footprint`；
+      - `/diesel/sentry/{local_costmap/costmap, global_costmap/costmap,
+        local_costmap/published_footprint}`（D27 之后 Nav2 在 `robot_namespace` 下，
+        话题全名必须带前缀；写根上的相对名等于订阅一个不存在的绝对名，静默空白）；
       - `/plan`（全局）与 `/local_plan`（局部），以及 `/odometry`（先只放朝向箭头）；
       - 轨迹：RViz2 的 `Odometry` display 能否保留历史位姿（`Keep`）需在容器里实测，
         能才开历史轨迹；否则轨迹交给 I15 的文本报告，不承诺 RViz 里的累积轨迹；
@@ -435,8 +496,12 @@ I9（组织规则同步）见 D14/D15；许可证见 D19。
       - 两套视图预设：`TopDownOrtho`（对图、发目标）与 `Orbit`（看隧道顶与场地高差）。
       - 状态（2026-11-11）：代码完成——`rviz/tune.rviz`、三层 `rviz_config` 透传、
         `sim_up.sh --tune`、门禁 `test/test_tune_configs.py`（话题白名单 + 最小集不许改）
-        均已落在 `feat/i7-nav-a6`。**开窗、每项显示是否有数据、`/map` 是否双发布、
+        均已落在 `feat/i7-nav-a6`。**开窗、每项显示是否有数据、
         `Odometry` 是否支持 `Keep` 仍待容器回执**，故本项暂不勾选。
+      - 状态（2026-11-30，M16/D60）：`/map` 是否双发布**已定性**——只有一个发布者
+        （nav2 `map_server`），上游 `diesel_map_server` 只发 `localization/map_meta`；
+        那三个代价地图话题改成带 `robot_namespace` 的绝对名，并由
+        `test_tune_configs.py` 从 launch 里读默认值交叉钉住。
 - [ ] **I12 Gazebo GUI 补面板**（`config/gui.config`）：现在只有 `MinimalScene` +
       `GzSceneManager`。补 `WorldControl`（暂停/单步，调车时定住一帧）、`EntityTree`、
       `ComponentInspector`、`WorldStats`（可选再补 `TransformControl`、`ViewAngle`）；该文件由
@@ -477,6 +542,12 @@ I9（组织规则同步）见 D14/D15；许可证见 D19。
         修正一处早期误判：`/sim/pose_info` 是 `tf2_msgs/TFMessage`、
         `LocalizationState` 用 `state` 常量而非 `status` 字段。
         **真实频率数值与真值偏差量级仍待容器回执**，故不勾选。
+- [x] **I17 `/map` 静默零发布（M16 / D60，2026-11-30）**：`map_server` 与
+      `lifecycle_manager_map` 命名空间错配，后者去 configure 根上的 `/map_server`（不存在），
+      `map_server` 永远 `unconfigured`、`/map` 零发布，RViz 的 `Map` 显示项静默空白。
+      修法：`map_server` 留根、`topic_name: "/map"`；manager 留根、`node_names: ["/map_server"]`。
+      回归 ctest `navigation_sim_map_namespace`（真装配描述树、按全名断言）+ `tune.rviz`
+      Nav2 三话题改绝对名并由 `test_tune_configs.py` 交叉钉住。**开窗回执待容器**。
 - [ ] **I16 浏览器路线（可选，无 X11 时的替代）**：`foxglove_bridge`（Humble 有
       `ros-humble-foxglove-bridge`）→ Foxglove Studio 网页看 3D / 曲线 / 图像，还能顺手录
       bag 复看。与 `use_sim_time` 的兼容性、网页端 `PointCloud2` 带宽都需实测；真要用就在
@@ -506,7 +577,7 @@ I9（组织规则同步）见 D14/D15；许可证见 D19。
 | 需求 A0–A7 | **6/8 有回执**：A0/A1/A2/A4/A5/A7 通过；**A3/A6 无 PASS 回执**（I10 未解） |
 | 计划 I1–I10 | **完成 7、进行中 1、未做 2**：I1–I6、I9 完成；I7 代码完成、判定阻塞；I8/I10 未做 |
 | 计划 I11–I16（M5） | **I11 已实现**（`tune.rviz` / `rviz_config` / `tune_configs` 门禁，
-宿主回执齐全；开窗与 `/map` 发布者待容器核）；I12–I16 未开工 |
+宿主回执齐全；开窗待容器核；`/map` 发布者已由 M16 定性）；I12–I16 未开工 |
 | `dev` 分支 | 落后本分支若干提交（`git rev-list --count origin/dev..HEAD` 现查），且其 `plan.md` 仍写 I7 未开始 ⇒ 从 `dev` 恢复会重做 I7；本分支以 PR 对齐 |
 
 本机复跑（`colcon` + 标准库脚本，不依赖容器）：
@@ -601,6 +672,9 @@ colcon test  --packages-select diesel_rmul_2027_field diesel_simulation_bringup
 colcon test-result --all      # 期望 0 errors 0 failures
 
 # 仓级门禁（纯标准库）
+# 注意：`selftest.py` 的三门以 `git ls-files` 为准。仓库根若残留未提交的第三方解包目录
+# （如 `ignition-gazebo6-6.18.0/` 与它的 .orig.tar.bz2），干净副本基线必然红——那是噪声，
+# 不是本次改动的问题。清干净或临时移出后再跑。
 python3 scripts/ci/check_style.py && python3 scripts/ci/check_tree_doc.py \
     && python3 scripts/ci/check_layer.py && python3 scripts/ci/selftest.py
 
@@ -610,6 +684,12 @@ ros2 launch diesel_simulation_bringup simulation.launch.py headless:=true
 
 # 调车窗口：最小集（rviz/sim.rviz）
 ros2 launch diesel_simulation_bringup navigation_sim.launch.py gui:=true rviz:=true
+
+# /map 发布者取证（D60）：期望「1 个发布者 /map_server」且生命周期 active
+ros2 topic info /map -v
+ros2 lifecycle get /map_server
+# 两个都不该出现：/diesel/sentry/map_server（修前错位）、根上没有 map_server（修前 manager 找错）
+ros2 node list | grep -F map_server
 
 # 里程计漂移量具（D31）：起点必须落在 y≈2.0 的干净走廊，y=4 那条走 1.35 m 就撞墙
 ros2 launch diesel_simulation_bringup simulation.launch.py headless:=true x:=1.0 y:=2.0

@@ -37,12 +37,20 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 IGNORE_DIRS = shutil.ignore_patterns(
     ".git",
     ".dsh",
+    ".dsh-tmp",
     "build",
     "install",
     "log",
     "__pycache__",
     "*.egg-info",
 )
+
+# 临时副本的落点：仓库内一个已被 Git 忽略的目录。
+#
+# 不能直接用 tempfile 的默认位置：沙箱会把 TMPDIR 重置到当前工作目录，而
+# copy_tree() 的目标就在 REPO_ROOT 下，于是副本会把自己再复制一遍，递归到
+# Errno 36（文件名过长）。落在 .dsh-tmp/ 里既被忽略目录跳过，也不污染仓库状态。
+SCRATCH_PARENT = REPO_ROOT / ".dsh-tmp"
 
 GATES = {
     "file-hygiene": "scripts/ci/check_style.py",
@@ -145,7 +153,10 @@ CASES: list[tuple[str, str, Callable[[Path], None]]] = [
 def main() -> int:
     """跑基线 + 每条注入用例，返回进程退出码。"""
     failures = 0
-    with tempfile.TemporaryDirectory(prefix="diesel-gate-selftest-") as tmp:
+    SCRATCH_PARENT.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="diesel-gate-selftest-", dir=SCRATCH_PARENT
+    ) as tmp:
         workdir = Path(tmp)
         for name, gate, inject in CASES:
             copy = make_repo_copy(workdir)
