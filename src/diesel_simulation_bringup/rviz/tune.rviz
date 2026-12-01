@@ -84,7 +84,7 @@ Visualization Manager:
         Depth: 5
         Durability Policy: Transient Local
         Reliability Policy: Reliable
-        Value: /global_costmap/costmap
+        Value: /diesel/sentry/global_costmap/costmap
       Alpha: 0.5
       Color Scheme: costmap
       Draw Behind: true
@@ -95,7 +95,7 @@ Visualization Manager:
         Depth: 5
         Durability Policy: Transient Local
         Reliability Policy: Reliable
-        Value: /local_costmap/costmap
+        Value: /diesel/sentry/local_costmap/costmap
       Alpha: 0.7
       Color Scheme: costmap
     - Class: rviz_default_plugins/Polygon
@@ -105,7 +105,7 @@ Visualization Manager:
         Depth: 5
         Durability Policy: Volatile
         Reliability Policy: Reliable
-        Value: /local_costmap/published_footprint
+        Value: /diesel/sentry/local_costmap/published_footprint
       Alpha: 1
     - Class: rviz_default_plugins/Path
       Enabled: true

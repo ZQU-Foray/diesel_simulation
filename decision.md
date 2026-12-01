@@ -1157,3 +1157,59 @@ zsh 下要用 `setup.sh` / `local_setup.sh` 后缀版本。
 **遗留**：`base_footprint` 是空壳根 link，`kdl_parser` 会报
 `The root link base_footprint has an inertia specified in the URDF` 警告（kdl 不支持带惯量的根
 link）。当前不影响发布，是否补一个零质量 dummy 根另议。
+
+## D60 `map_server` 必须留在根命名空间，且与自己的 lifecycle manager 同进同出
+
+<!-- lint: allow-long-lines -->
+Context：D27 把 Nav2 整栈推进 `/diesel/sentry` 时，`map_server` 是与
+`lifecycle_manager_map` **分开声明**的两个动作（前者挂了 `namespace=robot_namespace`，
+后者漏挂）。症状是全场最难查的一类：Gazebo 里场地、机器人、点云全部正常，RViz 的
+`Map` 显示项只是**空白**——没有报错、没有 warning 级别的日志，`/map` 零发布。
+同一时刻 `map_server` 那台永远停在 `unconfigured`，因为 manager 去
+`/map_server`（根）上找它，那里没有节点。
+
+Decision：
+
+1. **地图是跨机器人共享资源，`/map` 留在根命名空间**。`map_server` 不挂
+   `namespace`，`topic_name` 写**绝对名** `/map`（D27 第 3 条同一口径：跨边界话题
+   写绝对名，别让读的人靠命名空间去推）。多机同场时先验图只有一份，各机的
+   costmap 都订它。
+2. **`map_server` 与 `lifecycle_manager_map` 同进同出**。manager 也留在根，且
+   `node_names` 写全名 `/map_server`——lifecycle 是**按全名**找节点的，写相对名
+   `map_server` 时 manager 会用自己的命名空间去补前缀，两者一旦分开就必然错配。
+3. **用真装配的回归钉住它，不写静态断言**。「命名空间对不对」在全名上才看得出来，
+   而 `ast` 只能看到 `namespace=...` 这个关键字存在与否——D27/D28 那种静态断言
+   在这里恰好会「通过」。`test/test_navigation_sim_launch.py` 因此**真的执行**
+   `generate_launch_description()` + 装配函数，按 launch 自己的
+   `PushRosNamespace` / `prefix_namespace` 规则展开全名，再断言：发布者在根、话题是
+   `/map`、manager 的 `node_names` 逐字命中，且这一对仍与 Nav2 同处一个受
+   `start_nav2` 控制的 `TimerAction`（`map_server` / `lifecycle_manager_map` 是
+   `TimerAction` 的同级动作，Nav2 是其中的 `GroupAction`——**两者不在同一个容器里**，
+   所以断言写的是「同一个 launcher」，不是「同一个 group」）。
+
+Reason：这条链的失败模式是「静默」，且症状（RViz 空白）与「话题名笔误」「地图文件
+缺失」「Fixed Frame 不对」几乎无法区分，靠肉眼和日志都定位不到。只有把「节点全名」
+这一层写成断言，才不会在下一次改 launch 时重演。
+
+Consequences：
+- 新增 ctest `navigation_sim_map_namespace`（`colcon test` 即跑，不需要起仿真，
+  但需要 `launch`/`launch_ros` 可导入）。**这条用例自己备环境**：同目录
+  `test/conftest.py` 在收集前发现缺 `launch_ros` / `diesel_sim_tools`，就
+  source `/opt/ros/humble/setup.bash` 后把整个进程重跑一次（`REEXEC_ENV` 防递归，
+  退出码取子进程的），因此裸 shell 里直接 `pytest` 也能跑。两个坑记在这里：
+  ① 这个判定**不能**写在用例文件里——pytest 是收集阶段才 import 用例文件的，
+     那时 `pytest_configure` 早已触发完，写在里面的钩子永不执行且不报错；
+  ② 只 source 发行版、**不** source 工作区 `install/setup.bash`——后者会把本包解析到
+     `install/` 下的旧副本，于是测的是别处的代码而不是仓库里的这一份（ament 的 share
+     查询在用例里另行桩掉）。
+- `test_tune_configs.py` / `test_navigation_sim_tf_remap.py` 一直是 argparse 式脚本，
+  `pytest` 收集不到用例，导致「跑一遍 pytest」在用例数为 0 时也算通过。两份各补了
+  一个与 `main()` 同口径的 `test_*` 入口。
+- `rviz/tune.rviz` 的 Nav2 话题必须带 `robot_namespace` 前缀：`/diesel/sentry/global_costmap/costmap`、
+  `/diesel/sentry/local_costmap/costmap`、`/diesel/sentry/local_costmap/published_footprint`。
+  写成根上的 `/local_costmap/costmap` 时 RViz 订阅一个不存在的绝对名，同样静默空白
+  （`test_tune_configs.py` 现在会从 launch 里 `ast` 读出 `robot_namespace` 的默认值，
+  把这三条全名一起钉住；换机器人改 launch 默认值时若忘了改 rviz，这个门禁会失败）。
+- 代价：换 `robot_namespace` 默认值时，`tune.rviz` 里这三条要跟着改（门禁会提示，
+  不会静默）。实机若整栈在根命名空间（`robot_namespace:=""`），rviz 这三条要回退成
+  根上的相对名——目前实机用 `sim.rviz`，不受影响。

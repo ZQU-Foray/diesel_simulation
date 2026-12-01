@@ -191,6 +191,7 @@ diesel_simulation/
         │   ├── tune_rqt.sh                    #   调车 rqt 面板组（缺哪个少哪个）
         │   └── tune_report.py                 #   话题/TF/定位健康快照（--json 可脚本化）
         └── test/
+            ├── conftest.py                    #   pytest 收集期补 ROS 环境（缺则整进程重跑一次）
             ├── test_pcd_align.py              #   A5：点云投影 vs 官方地图 IoU
             ├── test_manifest.py               #   A4：清单契约 + 篡改检测
             ├── test_nav_map.py                #   A3：派生图差异有界 + 通道宽度断言
@@ -198,8 +199,9 @@ diesel_simulation/
             ├── test_simulation_sim_launch.py  #   D40/D41：仿真链只补 body 帧，几何链由 SDF 推出
             ├── test_doc_trace.py              #   decision.md / plan.md 投影门禁本体（可单独跑）
             ├── test_doc_trace_pytest.py       #   同一份 check() 的 pytest 外壳 + 反例
-            ├── test_navigation_sim_launch.py  #   A15：导航→定位→仿真零噪声开关透传回归
+            ├── test_navigation_sim_launch.py  #   D60：/map 发布者与 lifecycle_manager 须同命名空间
             ├── test_navigation_sim_tf_remap.py  #   M12：Nav2 进 namespace 后 tf 话题须拉回绝对名
+            ├── test_navigation_sim_zero_noise.py  #   A15：导航→定位→仿真零噪声开关透传回归
             ├── test_tune_configs.py           #   调车视图话题白名单 + gz GUI 插件名
             ├── test_tune_rqt.py               #   调车 rqt 启动器行为（语法 / 缺包 / 透传）
             ├── test_tune_report.py            #   调车快照：频率/失联判定 + --json 契约

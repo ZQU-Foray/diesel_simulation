@@ -25,6 +25,7 @@ RVIZ_DIR = PKG_DIR / "rviz"
 # 发布，只起 simulation.launch.py 时不存在，Fixed Frame 写它等于整屏空白。
 EXPECTED_FIXED_FRAME = "front_mid360"
 GUI_CONFIG = PKG_DIR / "config" / "gui.config"
+NAV_LAUNCH = PKG_DIR / "launch" / "navigation_sim.launch.py"
 
 # 允许出现在 .rviz 里的话题，逐个注明来源。
 ALLOWED_TOPICS = {
@@ -36,12 +37,13 @@ ALLOWED_TOPICS = {
     "/lidar_odometry": "navigation_sim.launch.py 的 LOAM_INTERFACE_PARAMS",
     "/aft_mapped_to_init": "point_lio 里程计",
     "/odometry": "sensor_scan_generation（nav2 odom_topic）",
-    "/map": "diesel_map_server / nav2 map_server",
-    "/global_costmap/costmap": "nav2 costmap（global）",
-    "/local_costmap/costmap": "nav2 costmap（local）",
-    "/local_costmap/published_footprint": "nav2 costmap footprint",
-    "/plan": "nav2 planner_server",
-    "/local_plan": "nav2 controller_server",
+    "/map": "nav2 map_server（根命名空间，D60）",
+    # Nav2 节点被 PushRosNamespace 推进 robot_namespace（D27），话题随之带前缀
+    "/diesel/sentry/global_costmap/costmap": "nav2 global_costmap（D27 后带命名空间）",
+    "/diesel/sentry/local_costmap/costmap": "nav2 local_costmap（D27 后带命名空间）",
+    "/diesel/sentry/local_costmap/published_footprint": "nav2 local_costmap footprint",
+    "/plan": "nav2 planner_server（绝对名 remap）",
+    "/local_plan": "nav2 controller_server（绝对名 remap）",
     "/initialpose": "RViz SetInitialPose 工具",
     "/goal_pose": "RViz SetGoal 工具",
     "/clicked_point": "RViz PublishPoint 工具",
@@ -96,9 +98,12 @@ REQUIRED_TUNE_DISPLAYS = {
     ("rviz_default_plugins/TF", None),
     ("rviz_default_plugins/PointCloud2", "/cloud_registered"),
     ("rviz_default_plugins/Map", "/map"),
-    ("rviz_default_plugins/Map", "/global_costmap/costmap"),
-    ("rviz_default_plugins/Map", "/local_costmap/costmap"),
-    ("rviz_default_plugins/Polygon", "/local_costmap/published_footprint"),
+    ("rviz_default_plugins/Map", "/diesel/sentry/global_costmap/costmap"),
+    ("rviz_default_plugins/Map", "/diesel/sentry/local_costmap/costmap"),
+    (
+        "rviz_default_plugins/Polygon",
+        "/diesel/sentry/local_costmap/published_footprint",
+    ),
     ("rviz_default_plugins/Path", "/plan"),
     ("rviz_default_plugins/Path", "/local_plan"),
     ("rviz_default_plugins/Odometry", "/odometry"),
@@ -114,6 +119,19 @@ REQUIRED_TUNE_TOOLS = {
 
 class CheckError(AssertionError):
     """断言失败（沿用 assert 的语义，但带可读前缀）。"""
+
+
+# tune.rviz 里跟着 robot_namespace 走的话题（相对代价地图话题的名字）。
+# 它们的全名必须等于 launch 的默认 robot_namespace + 这个名字：写死成根上的
+# `/local_costmap/costmap` 时 RViz 订阅一个不存在的绝对名，显示项静默空白。
+NAMESPACED_TUNE_TOPICS = {
+    ("rviz_default_plugins/Map", "global_costmap/costmap"),
+    ("rviz_default_plugins/Map", "local_costmap/costmap"),
+    ("rviz_default_plugins/Polygon", "local_costmap/published_footprint"),
+}
+
+# 本仓约定（AGENTS.md）：4 空格缩进
+_INDENT = "    "
 
 
 def load_rviz(name):
@@ -196,6 +214,75 @@ def check_tune_rviz():
         )
 
 
+def robot_namespace_defaults():
+    """`navigation_sim.launch.py` 里 `robot_namespace` 的默认值。
+
+    只用 ast 读字面量：本文件要在没有 ROS 的宿主上跑（ctest 的常态），
+    所以不能 import launch。取不到就返回 None，由调用方决定是否算失败。
+    """
+    import ast
+
+    tree = ast.parse(NAV_LAUNCH.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = getattr(func, "id", None) or getattr(func, "attr", None)
+        if name != "DeclareLaunchArgument":
+            continue
+        keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+        # `DeclareLaunchArgument` 的名字是第一个位置参数（没有 name= 这个关键字）
+        argument = node.args[0] if node.args else keywords.get("name")
+        if not (
+            isinstance(argument, ast.Constant) and argument.value == "robot_namespace"
+        ):
+            continue
+        default = keywords.get("default_value")
+        if isinstance(default, ast.Constant):
+            return default.value
+        return None
+    return None
+
+
+def check_tune_rviz_matches_launch():
+    """tune.rviz 里跟着命名空间走的话题，必须与 launch 的默认值一致（D60）。"""
+    namespace = robot_namespace_defaults()
+    if not namespace:
+        raise CheckError(
+            f"没能从 {NAV_LAUNCH.name} 读出 robot_namespace 的字符串默认值 —— "
+            "本用例靠它拼接 Nav2 话题全名"
+        )
+    namespace = f"/{namespace.strip('/')}"
+
+    config = load_rviz("tune.rviz")
+    pairs = display_pairs(config, "tune.rviz")
+    expected = {
+        (display_class, f"{namespace}/{topic}")
+        for display_class, topic in NAMESPACED_TUNE_TOPICS
+    }
+    missing = sorted(expected - pairs)
+    if missing:
+        raise CheckError(
+            f"tune.rviz 缺这些带命名空间的话题：{missing}；"
+            f"Nav2 节点在 {namespace} 下（D27），话题全名必须是 "
+            f"{namespace}/<相对名>，少一层前缀就是订阅一个不存在的绝对名"
+        )
+
+    # 反向：白名单里那些相对名的旧写法不许再回到 tune.rviz
+    stale = sorted(
+        topic
+        for _, topic in pairs
+        if isinstance(topic, str)
+        and not topic.startswith("/")
+        and topic in {relative for _, relative in NAMESPACED_TUNE_TOPICS}
+    )
+    if stale:
+        raise CheckError(
+            f"tune.rviz 还在用相对话题名 {stale} —— RViz 会把它解析成以 / 开头的"
+            "全局名，等于订阅一个不存在的绝对名（D60）"
+        )
+
+
 def check_gui_config():
     if not GUI_CONFIG.is_file():
         raise CheckError(f"缺少 gazebo GUI 配置：{GUI_CONFIG}")
@@ -236,6 +323,7 @@ def check_gui_config():
 CHECKS = (
     ("sim.rviz 仍是验收最小集且 Fixed Frame 落在机体系", check_sim_rviz),
     ("tune.rviz 结构、话题白名单与 Fixed Frame", check_tune_rviz),
+    ("tune.rviz 话题跟随 launch 的 robot_namespace", check_tune_rviz_matches_launch),
     ("gui.config 结构与插件白名单", check_gui_config),
 )
 
@@ -251,6 +339,22 @@ def main():
         else:
             print(f"PASS {title}")
     return 1 if failures else 0
+
+
+def test_all_checks():
+    """pytest 入口：与 `main()` 同口径。
+
+    本文件是 argparse 式的独立脚本，`python3 -m pytest` 本来收集不到用例——于是
+    「跑一遍 pytest」在用例数为 0 时也算通过，门禁形同虚设。这里显式给一个用例，
+    让 ctest 与 pytest 两条路径都能真的失败。
+    """
+    failures = []
+    for title, check in CHECKS:
+        try:
+            check()
+        except CheckError as exc:
+            failures.append(f"{title}: {exc}")
+    assert not failures, "；".join(failures)
 
 
 if __name__ == "__main__":

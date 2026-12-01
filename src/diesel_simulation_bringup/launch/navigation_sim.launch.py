@@ -122,11 +122,19 @@ def _assemble(context, share_dir):
         ),
     ]
 
+    # 地图与它的生命周期管理器**留在根命名空间**（D60）。三个理由：
+    #   1) 地图是跨机器人共享资源，与 TF 帧名同级（D27 第 3 条）：多机同场时
+    #      `/map` 只该有一份，进 namespace 会让 RViz / 别的消费者各指一个话题；
+    #   2) lifecycle_manager 按**全名**找被管节点，一旦两者命名空间不一致，它就去
+    #      configure 一个不存在的节点——不报错、只刷日志，`/map` 零发布。这正是
+    #      2026-11-30 那次「整链收不到地图」的根因（当时 map_server 进了
+    #      `/diesel/sentry`，manager 在根上）；
+    #   3) 两者同留根上，`node_names` 与 `topic_name` 都写绝对名，换 namespace
+    #      只影响 Nav2 节点，不会再把这一对拆开。
     map_server = Node(
         package="nav2_map_server",
         executable="map_server",
         name="map_server",
-        namespace=robot_namespace,
         output="screen",
         parameters=[
             field.nav2_params,
@@ -134,7 +142,9 @@ def _assemble(context, share_dir):
                 "use_sim_time": True,
                 # 派生图（只打开隧道开放段）而不是定位侧的官方图，理由见 decision.md D16
                 "yaml_filename": field.nav_map,
-                "topic_name": "map",
+                # 绝对名：根节点上相对名本来也解析成 /map，写死是为了读完这一行
+                # 就知道 RViz 该订什么，不依赖「这里有没有 namespace」去推
+                "topic_name": "/map",
             },
         ],
     )
@@ -143,7 +153,6 @@ def _assemble(context, share_dir):
         package="nav2_lifecycle_manager",
         executable="lifecycle_manager",
         name="lifecycle_manager_map",
-        namespace=robot_namespace,
         output="screen",
         parameters=[
             {
@@ -151,7 +160,8 @@ def _assemble(context, share_dir):
                 "autostart": True,
                 # 仿真里 map_server 起得慢也不该让 manager 反复重连
                 "bond_timeout": 0.0,
-                "node_names": ["map_server"],
+                # 绝对名与被管节点的全名逐字一致（D60）
+                "node_names": ["/map_server"],
             }
         ],
     )

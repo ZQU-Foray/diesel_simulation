@@ -42,7 +42,11 @@ local/
 *.local.yaml
 
 # ---- 工具状态 ----
+# .dsh/ 是 DSH 宿主的会话状态；.dsh-tmp/ 是宿主在仓内落的一次性构建/探测车间——
+# 后者必须在 scripts/ci/selftest.py 建干净副本前就被 Git 忽略，否则 shutil.copytree
+# 会把副本套副本递归到 Errno 36（文件名过长），自检报「干净副本未通过」。
 .dsh/
+.dsh-tmp/
 
 # ---- 一次性分析报告（本地留存，不入库；需要时用 tools/ 里的脚本重跑）----
 src/diesel_rmul_2027_field/docs/*_AUDIT.md
