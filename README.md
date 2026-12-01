@@ -12,7 +12,7 @@ ZQU-Foray 的 RMUL 2027 3v3 **场地仿真仓**：在 Gazebo 里搭出赛季场�
 | 编号 | 需求 | 验收口径 |
 |---|---|---|
 | A0 | 场地资产可用 | `diesel_rmul_2027_field` 的世界能在 Gazebo 启动、无报错加载 |
-| A1 | Livox 非重复点云 | `/livox/lidar` 为 `livox_ros_driver2/CustomMsg` **非重复扫描**（官方 mid360 角度表逐点采样，质量见 A13，D32）；同帧伴生 `/livox/lidar_points` PointCloud2 供 `diesel_localization`（它只订 PointCloud2）；nominal **10 Hz**（仿真时间）；`/livox/imu` 配置 `update_rate: 200`，实测随 RTF 缩放 |
+| A1 | Livox 非重复点云 | `/livox/lidar` 为 `livox_ros_driver2/CustomMsg` **非重复方向图案**（官方 mid360 角度表采样；帧内同一位姿快照、时间戳按表合成，质量见 A13、D32/D38）；同帧伴生 `/livox/lidar_points` PointCloud2 供 `diesel_localization`（它只订 PointCloud2）；nominal **10 Hz**（仿真时间）；`/livox/imu` 配置 `update_rate: 200`，实测随 RTF 缩放 |
 | A2 | 定位收敛 | `diesel_localization` 在仿真里 10 s 内状态 OK，位置误差 < 0.30 m、朝向误差 < 5° |
 | A3 | 寻路可达 | Nav2 把机器人从起点送到隧道对侧（净空 0.2495 m 的场地几何）`SUCCEEDED`，且轨迹采样点（≥ 5 Hz）至少一个落在隧道顶投影 x 3.325–3.675 / y 7.06–7.86 内 |
 | A4 | 地图契约 | manifest 哈希与 `diesel_localization` 一致，篡改 1 字节必须拒绝启动 |
@@ -25,6 +25,7 @@ ZQU-Foray 的 RMUL 2027 3v3 **场地仿真仓**：在 Gazebo 里搭出赛季场�
 | A11 | 链路自检 | `accept.py link` 打印 `link_state` / `hello_rtt_ms` / `status_hz` / `frame_errors` / `drop_detect_ms`，并在「握手未完成、状态帧断流（持续超过 500 ms）、失联未在 500 ms 内触发」时非零退出；加 `--expect-drop` 时额外要求「链路确实断过，且从最后一帧到判定断开 ≤ 540 ms」——由人停一端触发，停不下来就是 FAIL，不把「一直没断」当成「失联检测正常」 |
 | A12 | 里程计漂移可量 | `accept.py pio` 用开环运动（静止 → 直行 → 刹停）量 `/aft_mapped_to_init` 相对真值的**位移**误差：真值插值到里程计自己的 `header.stamp`、首帧刚体对齐，运动段 `max_xy_err ≤ 0.05 m` 且 `max_yaw ≤ 0.5°`；真值位移不足 `--min-path`（默认 1.0 m）时判 FAIL（车没走起来时「误差很小」是假象）。`--passive` 时不发 `cmd_vel`，只旁路观测，用来把「里程计漂了」与「先验图配准漂了」分开。阈值来自 D31 的 A/B 实测，不是拍脑袋 |
 | A13 | 非重复扫描质量 | `accept.py livox` 对 `/livox/lidar` 断言四项（D32）：**a1_nonrepeat** 相邻帧方向集合 novelty ≥ 0.5（规则网格重复图案会趋近 0，实测 0.96）；**a2_offset** 帧内 `offset_time` 严格递增、落 5 µs 网格、覆盖一帧 [80 ms, 100 ms)；**a3_rate** 帧率 ≈ 10 Hz（仿真时间）且 nominal 采样率 = 20000 方向/帧 × 帧率 ≈ 200k 方向/s（出点数由环境命中决定，不要求 200k 点/s）；**a4_msg** `line ∈ [0,4)`、`tag` 合法、`point_num` 与实际点数一致。四项全 PASS 才 verdict=PASS |
+| A15 | IMU 优先定位最小仿真实验链 | 在同一可重复开环轨迹上保存 `/clock`、原始 `/livox/imu`、同帧 `/livox/lidar`（CustomMsg）及 `/livox/lidar_points`（PointCloud2）、Gazebo 物理位姿独立真值和定位状态。先在独立零噪声配置验证采样时间、TF/外参、轨迹位移（缺真值、零戳或不对齐不能判精度），再分别施加 IMU 偏置／噪声和雷达遮挡／断流，记录种子、故障窗口、轨迹误差、失联漂移、`state`/`pose_valid` 失效与恢复时序。录制与回放保留时钟/QoS/帧/元数据，使现有 point_lio 与后续候选消费可比输入；无故障关卡未过不得宣称故障精度通过。A2/A12 原判据独立回归，故障无自造 PASS 阈值；候选接口与实车 IMU 标定未提供前明确标阻塞／待实车校准，轮速仅当平台真实提供且有价值时接入。 |
 
 进度与阶段划分见 `plan.md`；关键取舍见 `decision.md`。
 
@@ -137,15 +138,13 @@ gz-sim 场地世界 (rmul_2027.sdf)
 
 下行有两档：默认档把 `/cmd_vel` 直接桥进 gz，用来跑验收；`mcu_link:=true` 时接上虚拟下位机链路（§3.2），用来验证「上位机 ↔ 下位机」这段接口在仿真里也是真的。
 
-**点云现在有真实扫掠**（D32）：`diesel_sim_livox` 插件按官方 `mid360.csv` 非重复角度表逐点发射线，
-逐点 `offset_time` 落 5 µs 网格、覆盖一帧 0…100 ms，`point_lio` 走 `avia_handler`（`lidar_type: 1`）
-直接消费，不再需要任何假时间字段合成者。
-
-历史留痕（D31，勿删）：D32 之前是 gz `gpu_lidar` 的**瞬时快照**——一帧 60000 条射线在同一时刻、
-同一位姿下渲染完成，`/livox/lidar` 连逐点 `time` 都没有；`ign_sim_pointcloud_tool` 按
-`(point_id % 1875) * 0.1 / 1875` 合成了那个**并不存在**的 0…0.1 s 扫掠，配置里才要用
-`timestamp_unit: 2`（µs）把它压回接近 0（unit=0 实测 5.77 m 直行误差 0.101 m，FAIL）。
-转换器今已退役；**若将来回退到 gpu_lidar 快照链，必须恢复 `timestamp_unit: 2`**。
+**非重复的是扫描方向，不是帧内真实运动扫掠**（D32/D38）：插件按官方 `mid360.csv`
+角度表在同一位姿的 GpuRays 帧快照采样，合成逐点 5 µs 网格的 `offset_time`，
+而非逐点按真实移动位姿重新采样；`point_lio` 的 `avia_handler`（`lidar_type: 1`）
+会消费该时间字段，运动补偿精度仍须按 A12 实测，不得由 A13 时间字段良构推断物理保真或 A12 通过。
+旧规则网格 `gpu_lidar` 链也只采单帧快照，曾由 `ign_sim_pointcloud_tool` 合成并不存在的扫掠；
+该转换器已退役。其 `timestamp_unit: 2` 与 5.766 m A/B 取证属**旧链历史**，见 D31；
+若回退旧链必须同步恢复其配置，不能套用到当前 `CustomMsg` 链。
 
 先验地图与栅格**同源**：两者都从场地网格派生，因此定位与 Nav2 不会各说各话。
 不过两者的**判据不同**：定位吃官方 PGM 的稠密占据面，Nav2 需要底盘可通行栅格，

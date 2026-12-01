@@ -19,18 +19,19 @@
 #          /aft_mapped_to_init 相对真值的**位移**误差。--passive 时不发 cmd_vel，
 #          只旁路观测（配合 a3 跑，用来分清「里程计漂了」还是「先验图配准漂了」）。
 #
-# 真值取 gz 的 /sim/pose_info（world 系 = map 系，官方图 origin 就是 world 坐标）；
-# 取不到真值时如实标 ground_truth=none 并把该项判据判失败，绝不放水（AGENTS.md）。
+# 真值取插件在采样时发布的 /sim/lidar_ground_truth（world 系 = map 系）；
+# 零戳/错帧或取不到真值时标 ground_truth=none 并判失败，绝不用接收时 /clock。
 
 import argparse
 import math
 import sys
 import time
+from collections import deque
 
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 from diesel_localization_ros.msg import LocalizationState
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import PoseStamped, Twist
 from lifecycle_msgs.msg import State as LifecycleState
 from lifecycle_msgs.srv import GetState
 from nav2_msgs.action import NavigateToPose
@@ -49,11 +50,10 @@ try:
     from livox_ros_driver2.msg import CustomMsg
 except ImportError:
     CustomMsg = None
-from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
 
 from diesel_sim_tools import bridge as bridge_contract
-from diesel_sim_tools import lio_eval
+from diesel_sim_tools import experiment_eval, lio_eval
 from diesel_sim_tools import profile as sim_profile
 
 # 隧道窗口、A3 目标点与真值帧名来自场地/机器人规格（config/fields、config/robots，D29）。
@@ -167,8 +167,8 @@ class AcceptNode(Node):
     def __init__(self, args, field, robot, endpoints):
         super().__init__("accept")
         self.args = args
-        # 真值帧名按模型名找（/sim/pose_info 的 transform 名是 <model> 或 <model>/<link>）
-        self.model_name = robot.model
+        # 固定外参取唯一装配规格，不能从当前定位估计拟合真值。
+        self.lidar_pose = robot.lidar.pose
         # 派生导航图里隧道开放段的投影（与 map/nav2 的派生口径、test/test_nav_map.py 一致）
         self.tunnel_rect = field.tunnel_rect
         # 桥接契约的 ROS 侧端点（README §1 A9 自检用）
@@ -180,6 +180,8 @@ class AcceptNode(Node):
         self.last_reason = ""
         self.truth = None
         self.truth_frame = None
+        self.truth_count = 0
+        self.last_truth_stamp = None
         # 真值轨迹与仿真时钟：pio/a3 要把真值插值到被测消息自己的 stamp（D31）
         self.truth_track = lio_eval.TruthTrack()
         self.truth_timebase = None
@@ -207,7 +209,9 @@ class AcceptNode(Node):
         state_topic = f"{self.namespace}/localization/state"
         self.state_topic = state_topic
         self.create_subscription(LocalizationState, state_topic, self._on_state, 10)
-        self.create_subscription(TFMessage, "/sim/pose_info", self._on_pose_info, 10)
+        self.create_subscription(
+            PoseStamped, "/sim/lidar_ground_truth", self._on_lidar_truth, sensor_qos
+        )
         self.create_subscription(Clock, "/clock", self._on_clock, sensor_qos)
         # point_lio 发的是**绝对名** aft_mapped_to_init（laserMapping.cpp:390），
         # 不吃 namespace，所以这里不能拼 self.namespace。
@@ -266,55 +270,20 @@ class AcceptNode(Node):
         if msg.state == LocalizationState.STATE_OK and msg.pose_valid:
             self.state_ok_seen = True
 
-    def _on_pose_info(self, msg):
-        """从 gz 的 pose/info 里挑机器人本体的位姿当真值。
-
-        桥过来的是 TFMessage，child_frame_id 是 gz 里的实体名：模型是 `diesel_sim_robot`，
-        link 是 `diesel_sim_robot/chassis` 之类。优先用 chassis（那是 base_footprint 的原点），
-        没有就退回模型根位姿，两者都要与实际使用的一致，取到哪个都打印出来。
-        """
-        candidates = {
-            transform.child_frame_id: transform
-            for transform in msg.transforms
-            if transform.child_frame_id == f"{self.model_name}/chassis"
-            or transform.child_frame_id == self.model_name
-            or transform.child_frame_id.startswith(f"{self.model_name}/")
-        }
-        chosen = None
-        for name in (f"{self.model_name}/chassis", self.model_name):
-            if name in candidates:
-                chosen = name
-                break
-        if chosen is None and candidates:
-            chosen = min(candidates)
-        if chosen is None:
+    def _on_lidar_truth(self, msg):
+        """只接收同一 Livox 扫描时刻的物理真值，转换到 base_footprint。"""
+        try:
+            stamp, x, y, yaw = experiment_eval.stamped_base_truth(
+                msg, self.lidar_pose, previous=self.last_truth_stamp
+            )
+        except experiment_eval.ContractError:
             return
-        stamped = candidates[chosen]
-        self.truth = stamped.transform
-        self.truth_frame = chosen
-        self._push_truth(stamped)
-
-    def _push_truth(self, stamped):
-        """把真值压进轨迹，时间基优先用消息自己的 stamp。
-
-        gz 的 pose/info 经桥接后 header.stamp 常常是 0（D31 实测）。那种情况下
-        只能用收到时的 /clock：否则插值永远取不到样本，量具会「一个样本都没量到」
-        却看起来在正常运行。用了哪个时间基要在回执里说清楚。
-        """
-        header = stamped.header.stamp.sec + stamped.header.stamp.nanosec * 1e-9
-        if header > 0.0:
-            stamp, base = header, "header"
-        elif self.sim_clock is not None:
-            stamp, base = self.sim_clock, "clock"
-        else:
-            return
-        if self.truth_track.push(
-            stamp,
-            stamped.transform.translation.x,
-            stamped.transform.translation.y,
-            yaw_of(stamped.transform.rotation),
-        ):
-            self.truth_timebase = base
+        if self.truth_track.push(stamp, x, y, yaw):
+            self.last_truth_stamp = stamp
+            self.truth = (x, y, yaw)
+            self.truth_count += 1
+            self.truth_frame = "front_mid360:map/base_footprint"
+            self.truth_timebase = "lidar_acquisition_header"
 
     def truth_at(self, stamp):
         """真值插值到给定 stamp；取不到返回 None（绝不外推、绝不退回最新值）。"""
@@ -339,10 +308,8 @@ class AcceptNode(Node):
         return translation.x, translation.y, yaw_of(stamped.transform.rotation)
 
     def truth_pose(self):
-        if self.truth is None:
-            return None
-        translation = self.truth.translation
-        return translation.x, translation.y, yaw_of(self.truth.rotation)
+        """Latest validated planar physics truth, or None if none has arrived."""
+        return self.truth
 
 
 def wait_ready(node, deadline_s):
@@ -540,8 +507,19 @@ def cmd_pio(node, args):
         ]
 
     evaluator = lio_eval.DriftEvaluator()
+    pending = deque()
     unaligned = 0
     last_stamp = None
+
+    def drain():
+        nonlocal unaligned
+        pairs, skipped = experiment_eval.drain_aligned_odometry(
+            pending, node.truth_track
+        )
+        unaligned += skipped
+        for phase, stamp, pose, truth, latency in pairs:
+            evaluator.add(phase, stamp, pose, truth, latency=latency)
+
     try:
         for name, seconds, speed, yaw_rate in phases:
             twist = Twist()
@@ -555,17 +533,21 @@ def cmd_pio(node, args):
                 if publisher is not None and now >= next_cmd:
                     publisher.publish(twist)
                     next_cmd = now + 1.0 / PIO_CMD_HZ
-                if node.odom is None or node.odom[0] == last_stamp:
-                    continue
-                last_stamp = node.odom[0]
-                stamp, x, y, yaw = node.odom
-                truth = node.truth_at(stamp)
-                if truth is None:
-                    # 落在真值采样区间之外：如实计数，不拿最新真值顶替（D31）
-                    unaligned += 1
-                    continue
-                latency = node.sim_clock - stamp if node.sim_clock is not None else None
-                evaluator.add(name, stamp, (x, y, yaw), truth, latency=latency)
+                if node.odom is not None and node.odom[0] != last_stamp:
+                    last_stamp = node.odom[0]
+                    stamp, x, y, yaw = node.odom
+                    latency = (
+                        node.sim_clock - stamp if node.sim_clock is not None else None
+                    )
+                    pending.append((name, stamp, (x, y, yaw), latency))
+                # 等下一帧真实扫描到来再插值，永不外推；保留 odom 原 phase。
+                drain()
+        # 不把关停前尚在传输途中的真值误当成永久缺失。仅等待已发的
+        # 10 Hz 雷达两帧时间；仍未收到则作为未对齐样本如实计数。
+        end = time.monotonic() + 0.25
+        while pending and time.monotonic() < end:
+            rclpy.spin_once(node, timeout_sec=0.02)
+            drain()
     finally:
         if publisher is not None:
             # 无论中途出什么事都要把车停住：留一个还在跑的 cmd_vel 会污染下一次验收
@@ -581,7 +563,7 @@ def cmd_pio(node, args):
     detail = {
         "mode": "passive" if args.passive else "drive",
         "samples": summary["samples"],
-        "unaligned": unaligned,
+        "unaligned": unaligned + len(pending),
         "odom_frames": node.odom_frames,
         "truth_path_m": f"{summary['truth_path_m']:.3f}",
         "truth_timebase": node.truth_timebase or "none",

@@ -22,6 +22,9 @@ if(BUILD_TESTING)
     endforeach()
     set_tests_properties(tools_engine_gz tools_bridge tools_profile tools_lio_eval
         PROPERTIES TIMEOUT 60)
+    add_test(NAME tools_experiment_eval
+        COMMAND python3 -m pytest ${CMAKE_CURRENT_SOURCE_DIR}/test/test_experiment_eval.py -q
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
     install(DIRECTORY test DESTINATION share/${PROJECT_NAME})
 endif()

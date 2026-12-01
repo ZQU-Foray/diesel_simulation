@@ -17,7 +17,7 @@ install(
     PROGRAMS scripts/make_pcd.py scripts/make_manifest.py scripts/make_nav_map.py
              scripts/set_initial_pose.py scripts/accept.py scripts/tf_relay.py
              scripts/virtual_cdc.py scripts/sim_up.sh scripts/tune_rqt.sh
-             scripts/tune_report.py
+             scripts/tune_report.py scripts/imu_experiment.py
     DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -75,11 +75,28 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
 
-    # L1：仿真链必须发 `base_footprint -> body`（point_lio 硬编码 body，缺这条定位吃不到帧）
+    # L1 / D40：仿真链必须发 `base_footprint -> body` 与 `base_footprint -> front_mid360`
+    # （point_lio 硬编码 body；RViz 的 Fixed Frame 取雷达帧，缺任一条都只能靠肉眼发现）
+    add_test(
+        NAME simulation_sim_tf
+        COMMAND python3 test/test_simulation_sim_launch.py
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    # D40：定位链不许再发同一对父子（include 了 simulation.launch.py，两处各发一份即拆树）
     add_test(
         NAME localization_sim_tf
         COMMAND python3 test/test_localization_sim_launch.py
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    # D40：decision.md / plan.md 必须与代码同步（编号连续、本轮决策落点、引用路径存在）
+    # 直接跑 test/ 下的文件：ctest 会先在 build/ 目录反射一遍测试名再执行，
+    # 相对路径此时不再指向源码树（曾因此让 CI 报 "file or directory not found"）。
+    add_test(
+        NAME doc_trace
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/test_doc_trace_pytest.py
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..
     )
 
     # M12：Nav2 进 namespace 后 tf/tf_static 必须拉回绝对名（否则代价地图永远等不到 odom）
@@ -97,6 +114,13 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
 
+    # A15：`experiment_zero_noise` 必须从导航经定位一路透到仿真/SDF（漏一层就静默退回带噪）
+    add_test(
+        NAME navigation_sim_zero_noise
+        COMMAND python3 -m pytest test/test_navigation_sim_zero_noise.py -q
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
     # A10：虚拟 CDC 必须逐字节透传（改写字节会让 RoboLink 的 CRC 以极难定位的姿态失败）
     add_test(
         NAME virtual_cdc
@@ -104,6 +128,12 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     set_tests_properties(virtual_cdc PROPERTIES TIMEOUT 60)
+
+    add_test(
+        NAME imu_experiment
+        COMMAND python3 -m pytest test/test_imu_experiment.py -q
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
 
     # A10：mcu_link 必须从 sim_up.sh 一路透到仿真层（漏转发只会静默退回直连 gz）
     add_test(

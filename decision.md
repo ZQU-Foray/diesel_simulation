@@ -1,6 +1,12 @@
 # decision.md — 关键工程决策
 
 > 只记「改变了实现方向」的决策。每条都要有当时的理由，避免后人重复讨论。
+> 历史回执按其日期和传感器版本理解，不能推翻 README 当前门槛或 plan 顶部 FAIL。
+>
+> 检索导航：D1–D8 场地/地图/接口基线；D9–D26 初期联调与仓级门禁；
+> D27–D30 命名空间、装配及下位机；D31 旧点云快照时序；D32 当前 Livox
+> 角度图案（不含物理帧内扫掠）；D34–D38 A15 物理真值与在线失败证据；
+> D39 文档职责和追溯。D 编号是历史索引，并非执行顺序。
 
 ## D1 仿真器口径：Ignition Gazebo Fortress（gz-sim 6），不是 Harmonic
 
@@ -929,6 +935,275 @@ issue #17：原始 `make_pcd.py` 对分件 DAE 的顶面、侧面、底面**全�
 **回退**：`surface_visible` 一律 `return True`、删掉两处采样过滤、`footprint_key` 的
 分层基准改回 `VISIBLE_Z_MIN`，再跑 `make_pcd.py` + `make_manifest.py` 即回到旧图
 （sha256 会回到 `7915f37f…`）。改判据后必须同步 `test/test_pcd_align.py` 的三条断言。
+
+## D34 A15 先建立可审计的物理真值采样戳与独立零噪声配置（进行中）
+
+现有 `/sim/pose_info` 虽来自 Gazebo 而非定位算法，但桥接后的 transform header.stamp
+可能是零；`accept.py pio` 会退回接收时的 `/clock`，只能作为历史 A12 口径，不能当作
+A15 运动下的严格时序验证。Livox 插件已有 Gazebo ECM `worldPose(link)` 与该帧采样
+`simTime`，故额外发布 `/sim/lidar_ground_truth` (`geometry_msgs/PoseStamped`)，
+其 map/world 参考系位姿和两路雷达帧使用同一个仿真采样戳；测得的是物理引擎位姿，
+绝不回读 point_lio 或定位输出。真值是雷达 link 位姿；以 profile 外参逆变换得到
+base_footprint，不能把雷达安装偏移直接计入定位误差。IMU 单独由 gz 桥出，
+仍需运行时验证它的戳单调且与此时间基一致。
+
+A15 零噪声开关只在 launch 临时生成机器人 SDF，把已有 sensor Gaussian stddev 置零，
+默认 false 且模型原件不变，保留历史 A2/A12 口径。`gpu_lidar` 是渲染触发器，
+真正点云插件的 GpuRays 无额外随机噪声。物理真值与点云同戳也不能把合成的
+逐点 offset_time 当成真实运动畸变（D32 限制不变）。
+
+零噪声原始 bag `.dsh/experiments/noiseless-177` 复核 175 组 CustomMsg、PointCloud2
+和 ECM 真值严格同戳同帧（点数相同），3537 帧 IMU 采样戳单调；这证明**输入关卡**，
+不代表定位精度通过。五份既有算法输出 bag 的量化结果见 D36。
+
+## D35 A15 录包时钟与回放发布者的唯一性（进行中）
+
+录制由已有 ROS 2 Humble `ros2 bag record --use-sim-time` 实施，不再造自定义
+存储格式；轨迹按 `/clock` 计算的仿真时间执行，拒绝时钟倒退。录制原始
+`/clock`、`/livox/imu`、`/livox/lidar`、`/livox/lidar_points`、
+`/sim/lidar_ground_truth` 与原 `/sim/pose_info`，同时保留基线状态/里程计作
+诊断；每份 bag 写固定控制轨迹、代码提交、SDF/profile/点云模式哈希和运行域。
+回放只选择五路原始话题，**禁止回放历史 estimator 输出**，且发现直播仿真
+仍占用同名话题就拒绝执行。为避免 `--clock` 产生另一个发布者，回放直接选择
+bag 内原 `/clock`；ROS2 Humble 版本已现场查证 `bag play --topics` 与 `bag
+record --use-sim-time` 存在。实际 `ROS_DOMAIN_ID=177` 的零噪声原始 bag（`.dsh/experiments/noiseless-177`，
+生成产物不入 Git）记录 `/clock=8842`、IMU=3537、两路雷达=175/175、
+物理真值=175，真值净位移 **4.8048 m**、静止/运动段 gyro.z 标准差
+`1.93e-13 rad/s`；元数据含类型与 offered QoS。`ROS_DOMAIN_ID=178`
+回放五路输入均收到至少 3 帧，播放器退出码 0。后续五份已有算法输出 bag
+的物理真值误差与 pose_valid 时间线见 D36；此处原始回放回执本身不证明定位精度。
+首次误选
+`ROS_DOMAIN_ID=247` 超 FastDDS 端口允许范围导致仿真节点退出，改用 177
+隔离并按新分区重新验证，不将失败轮当作成功样本。
+
+## D36 A15 单变量离线故障不篡改物理真值（进行中）
+
+用 rosbag2_py `SequentialReader/Writer` 原类型、原 QoS 重写另一个 bag；
+源 bag 原封不动。以首个物理真值的采样时刻为零点，默认窗口 [5,7) s，
+明确提供随机种子与 IMU gyro.z 的 bias/noise 实验数值（**不是实车标定**）；
+雷达断流同一时间窗同时删除 CustomMsg/PointCloud2，遮挡同时按雷达局部坐标
+`x>0` 过滤两路点。/clock、IMU（雷达故障时）、物理真值完全保留。
+初轮四种录包实测：IMU bias 400 帧、noise 400 帧，雷达断流删 40 帧
+（两路各 20）、遮挡改 40 帧。状态/误差的数值只在重播算法输出也经记录后
+报告；`replay_only:=true` 让定位 launch 不启动第二套 Gazebo/桥以免污染输入，
+回放前遇任何同名直播发布者直接拒绝。恢复时序绝不从脚本退出码推断。
+
+现有 `.dsh/experiments/{baseline-179,lidar-drop-eval-180,imu-bias-eval-181,
+imu-noise-eval-182,lidar-occlusion-eval-183}` 五份结果 bag 经本轮脚本与各自
+原始物理真值 bag 重算：基线 point_lio 位移轨迹 `170` 帧、max XY `0.05425 m`，
+定位有效姿态 `829` 帧、max XY `3.7225 m`（尚无可宣称通过的无故障精度基线）。
+IMU bias/noise 和遮挡各有 20 帧故障窗口里程计样本；断流窗口仅 1 帧，
+因此**窗口内漂移 NOT_MEASURED**，绝不能报 0。断流结果 bag 的窗口外
+point_lio max XY 竟达 `419.0783 m`，属于必须排查的异常，不因窗口内一帧
+误差 `0.0313 m` 就算故障精度通过。断流的定位 `pose_valid=false` 首见
+`26.024 s`，比窗口起点迟 `2.020 s`，该 bag **无观测到的后续恢复**；
+其余故障 bag 未在各自故障起点之后观测到 `pose_valid=false`，不得捏造恢复延时。
+这些是既有 bag 的离线结果，未为其追加新仿真回放。A12 的原判据不改：
+从零噪声基线 bag 按首帧刚体对齐、首真值时刻后 [3,13) s 运动段复算
+99 帧 max XY `0.0478861 m`、max yaw `0.332921°`，真值轨迹 `4.80476 m`，
+可与原阈值 `0.05 m`/`0.5°` 和 `1.0 m` 最小位移对照；
+**此离线复算不是运行原 `accept.py pio` 在线门禁**。A2 的原判据
+`10 s` 内误差 `<0.30 m`、`<5°` 不改；基线既有录包定位最大 XY
+`3.72251 m`，故不能据此宣布 A2 通过，且在线收敛时序/朝向仍待原门禁
+核验。三个涉及的 ROS 包 `colcon build` 成功；仓库文件卫生、目录同步、
+依赖方向门禁通过，`ruff`、`black` 针对受控源码通过。CI 自检在只含跟踪文件
+的隔离副本五项故障注入及干净基线全通过；原工作区存在用户未跟踪的
+Ignition 源码档案，其进入自检复制和全仓扫描会污染结果，未修改/删除档案。
+候选消费接口未提供、实车 IMU 噪声/偏置标定缺失，不从模拟数值推断实车能力。
+
+`compare()` 使用独立 source bag 真值时曾漏传 profile 的雷达到车体外参，
+因此发生 `TypeError` 且不会产生有效比较报告。本轮修复并增加同包/独立源
+两个报告路径的行为单测；27 项 I3 单测通过。修复只影响评估转换，不改原始
+数据、既有 A2/A12 阈值或算法参数。
+
+复现命令（先 `source /opt/ros/humble/setup.bash`、`source install/setup.bash`，
+使用空闲的合法 `ROS_DOMAIN_ID`，并确保对应输出路径不存在）：
+
+```bash
+ros2 launch diesel_simulation_bringup simulation.launch.py experiment_zero_noise:=true
+# 另一终端，同样加载 overlay 与 ROS_DOMAIN_ID；无 Nav2/其他 cmd_vel 发布者
+ros2 run diesel_simulation_bringup imu_experiment.py record .dsh/experiments/new-baseline
+ros2 run diesel_simulation_bringup imu_experiment.py check .dsh/experiments/new-baseline
+# 退出 live 仿真后在另一隔离 DDS 域运行；不得同时启动相同话题发布者
+ros2 run diesel_simulation_bringup imu_experiment.py compare .dsh/experiments/new-baseline --output .dsh/experiments/new-eval
+ros2 run diesel_simulation_bringup imu_experiment.py inject .dsh/experiments/new-baseline --output .dsh/experiments/new-drop --fault lidar-drop --start 5 --duration 2 --seed 0
+ros2 run diesel_simulation_bringup imu_experiment.py compare .dsh/experiments/new-drop --output .dsh/experiments/new-drop-eval
+```
+
+`compare` 严格使用输入 bag 的物理真值，生成既有算法输出与状态指标；
+`report` 单独检查同包输出，故障输出跨包比较需走 `compare`。未验证的候选算法
+没有接入，实车噪声参数必须实测校准。
+
+## D37 — 在线 A2/A12 量具同戳真值返工（2026-11-27）
+
+在线首验使用默认 `x:=6.0 y:=4.0`：`ready` PASS，A2 70 s 最大
+XY `0.659 m`、yaw `5.352°` FAIL；原 `pio --duration 12` 真值走
+`1.351 m`、运动段最大 XY `0.0592 m` FAIL。原 `accept.py` 从
+`/sim/pose_info` 的零 `header.stamp` 回退到**收到时**的 `/clock`，
+运动真值的采样时刻因此不可信；离线 bag 的 `0.0478861 m` 不能代替
+在线门禁。
+
+取舍：不修改 A2 `<0.30 m` / `<5°`、A12 `≤0.05 m` / `≤0.5°`
+与最小 `1 m` 原判据，也不改 diesel_localization/point_lio 参数。
+验收节点订阅已由 Gazebo 插件按扫描采样时刻打戳的
+`/sim/lidar_ground_truth`，复用机器人规格中 `base_footprint→front_mid360`
+外参反算基座位姿；零戳、错误世界帧、乱序、非有限位姿/坏四元数拒绝，
+绝不从接收时钟伪造精度。10 Hz 物理真值常晚于同戳的 odom 到达：
+`pio` 暂存原 stamp 和阶段，等下一真值帧后才插值；不外推，窗口外样本
+计入 `unaligned`。这只修**测量**，不是定位精度调参。
+
+同一 shell 同域启动全链并跑验收以免沙箱跨命令 DDS 通信伪影：
+`ROS_DOMAIN_ID=197`、`navigation_sim.launch.py headless:=true` 默认起点，
+`ready --deadline 90` PASS，`a2 --duration 70` 回执
+`first_ok_delay=0.00`、`samples=34684`、最大 XY `0.630 m`、
+yaw `5.055°`、最终 `DEGRADED / insufficient observability`，
+**原 A2 仍 FAIL**，不能用更正量具声称定位修复。`ROS_DOMAIN_ID=198`
+将起点移至干净走廊 `x:=1.0 y:=2.0 yaw:=0.0` 后，第一次 `pio`
+只有一帧已配对、139 帧到达时尚无下一物理真值，结果
+`NO_ALIGNED_SAMPLE` FAIL；上述等待插值修复后必须重新在线运行，
+不可把空样本当成功。延迟配对后在 `ROS_DOMAIN_ID=199` 相同开阔走廊、
+同一原 `pio --duration 12` 复测：`ready=PASS`；`samples=138`、
+`unaligned=0`、`truth_path_m=4.457`、`truth_timebase=lidar_acquisition_header`，
+运动段最大 XY **`1.0910 m`**、yaw `0.433°`，结果 `MEASURED`
+但 **A12 仍 FAIL**。这次是同戳真值的实测漂移，不能用旧零噪声 bag
+或接收时钟 0.04789 m 的离线数掩盖。原默认噪声与该坐标的环境是本次
+条件；尚未隔离定位噪声、初始化和场景可观测性造成的各自贡献。
+日志 `.dsh/a15-navigation-accept-{197,198,199}.log`。
+
+## D38 — A2/A12 扩围诊断：噪声不是单因、快照时间与 A13 契约冲突（2026-11-27）
+
+用户确认扩大上游排查范围（任务 `SIM-UPSTREAM-REPAIR-20261127` v1）；
+`navigation_sim.launch.py` 原本没有将已经存在的 `experiment_zero_noise`
+从导航传给定位→仿真层，现补默认 `false` 的透传并加静态正反向回归。
+不修改原机器人 SDF 或 A2/A12/A13 门限。全部在线试验使用
+`x:=1.0 y:=2.0 yaw:=0.0`、同一控制顺序 `ready --deadline 95` →
+`a2 --duration 70` → `pio --duration 12`、同一源码与起链方式，
+每轮隔离 ROS domain 和 Gazebo partition，使用同戳物理真值与逐帧严格插值：
+
+| 域 / 唯一输入变量 | A2 70 s (XY / yaw) | A12 真值行程 / 最大运动 XY / yaw | 原门禁 |
+|---|---|---|---|
+| 201 / 默认带噪 | 0.202 m / 4.826° | 4.516 m / 0.2354 m / 0.342° | A2 PASS，A12 FAIL |
+| 202 / 仅 SDF 噪声 stddev=0 | 0.092 m / 0.734° | 4.516 m / 4.4064 m / 37.825° | A2 PASS，A12 FAIL |
+| 203 / 默认带噪，仅插件逐点 offset 归零（诊断） | `ready=FAIL`，最终 LOST | 未执行；没有资格报告 A2/A12 | 未测量 |
+
+201/202 的配对样本为 140/141，`unaligned=0`，因此不是空样本
+或无真值伪影；A2 在不同运行/起点曾 FAIL（D37），这两轮 PASS
+不证明跨场景稳定。域 203 的 `ready` 最终因
+`no valid registration during initialization` 失败，虽因早退
+没有后续门禁，但反证「只改 offset 就能简单修好」这一假设。
+**全零 offset 同时违反 README A13 的严格递增、5 µs 网格与覆盖
+[80 ms,100 ms) 公开契约**，故试验结束已撤销源文件和测试改动，
+并重新构建恢复原二进制；不将诊断变体伪装为修复。
+
+定位上游版本另有独立差异：运行工作区 `diesel_ws` 的
+`diesel_localization` 是 11 月 12 日源码/安装二进制（仓提交
+`f48cbaa`），另一个 `diesel_localization` 仓在 11 月 17 日已
+修复不可观方向投影误吞 odom 的 D62（提交 `d4bee6e`）；
+D62 在**较早、不同的雷达实现**上对父/修二进制 A/B 已证明
+前进量 10%→98%，但不能把它的旧数值冒充此次 Livox 插件的
+在线 A2/A12。point_lio 在本次 `/aft_mapped_to_init` 仍直接失败，
+单换定位二进制不会修复 A12。当前插件以一帧 `worldPose` 和单次
+GpuRays 渲染生成整帧点，却给点标注 0…100 ms 逐点采集时间；
+point_lio 按 `curvature` 推进滤波的实现见
+`diesel_ws/src/pb2025_sentry_nav/point_lio/src/laserMapping.cpp`。
+若要同时保持 A13 的原始时间契约和 A12 的精度，需要实际随时间
+采集/渲染或经确认的仿真专用算法语义，不可未经需求决策偷换 A13。
+日志 `.dsh/a15-ab-noisy-201.log`、`.dsh/a15-ab-zero-202.log`、
+`.dsh/a15-snapshot-noisy-203.log`；域 201/202 的启动插件哈希为
+`b6d11c5b7ed08ca5a07fb07602780de3fc00fb41afa9d43fe55b9147d50eb669`，
+域 203 诊断插件为
+`d012c255cf0a0a38581bf7b4e261ada5d482ec0e633932b9e29d30bbc76944a8`，
+实验结束已恢复原哈希。数值受起链随机性影响，单轮数据不作统计保证。
+
+## D39 — 文档职责与历史回执的阅读路径（2026-11-28）
+
+README 是唯一需求来源，保留 A0–A15 原验收数值；修正“真实扫掠”误称：
+当前插件只有非重复**方向**、帧内单姿态快照和合成逐点时标（D32/D38），
+故旧链 D31 或一次静止 A2 PASS 不证明当前运动 A12 通过。
+`plan.md` 顶部只放可恢复的 A15/扩围工作和未达标门禁；旧里程碑的
+重复命令、回执移到 D 编号/Git 可追索的短索引，不删除旧阶段独有取证。
+`tree.md` 保留完整逐文件镜像供 CI 校验；包内场地说明将旧 Jazzy/Harmonic
+命令标为迁移史料，Livox 表说明同时陈述 Mid-360S 尚未经证实的限制。
+A2/A12/A13 的原阈值和旧回执的来源、日期、适用传感器保持不变；
+本次文档整理不构成新的在线验收、算法修复或旧 PR 状态更新。
+
+## D40 — 机体系 TF 单一来源与 RViz Fixed Frame 取雷达帧（2026-11-29）
+
+**决定**：
+- `base_footprint -> front_mid360` 与 `base_footprint -> body` 两条静态 TF **只由
+  `launch/simulation.launch.py` 发布**（`_static_tf` / `_body_frame_actions`）；
+  `launch/localization_sim.launch.py` 删掉自己那两份（原 `lidar_tf` / `body_tf` 节点），
+  只把 `body_tf` 开关透传给 include，故障注入路径不变。
+- 雷达装位继续只取自 `config/robots/sentry.yaml` 的 `lidar.pose`，`_static_tf` 不写字面量（D29）。
+- `rviz/sim.rviz` 与 `rviz/tune.rviz` 的 `Fixed Frame` 由 `map` 改为 `front_mid360`。
+- 门禁拆成两半：新 ctest `simulation_sim_tf`（`test/test_simulation_sim_launch.py`）守
+  「仿真链必须发两条、装位取自规格」，原 ctest `localization_sim_tf` 改守
+  「定位链不再重复发同一对父子、`body_tf` 开关仍在」。
+
+**理由**：
+- 只起 `simulation.launch.py` 时 TF 树里根本没有机体系：本文件原先一个
+  `static_transform_publisher` 都没有，机体系全靠定位链补。`robot_state_publisher` 又是
+  以 `arguments=[robot.sdf]` 起的（ROS 2 只吃 URDF），所以静态 TF 是唯一来源。
+- RViz 的 Fixed Frame 写 `map`，而 `map` 只由定位/Nav2 链发布。症状是整屏空白却
+  不报错——实测 `ros2 topic hz /livox/lidar_points` 稳定 8.78 Hz、话题全在，
+  唯独 `tf2_echo base_footprint front_mid360` 报
+  `Invalid frame ID "base_footprint" passed to canTransform argument target_frame`。
+  取 `front_mid360` 是因为它在纯仿真链里必然存在（雷达装在本车上）。
+- 两条 TF 必须同源：分别发会让 tf2 收到同一个 child 的两个父，拆成两棵互不相连的树
+  （D25 已实测 `Could not find a connection between 'base_footprint' and 'body'`）。
+
+**顺带修掉的既存偏差**：`test/test_tune_configs.py` 仍断言点云话题是 `/livox/lidar`，
+而 `c5a7514` 起两份 rviz 已改为 `/livox/lidar_points`（D32 后 `/livox/lidar` 是 CustomMsg，
+RViz 的 PointCloud2 插件读不了）。用例跟着改，不改配置——配置才是现行口径。
+
+**同批核实但不改的结论**（避免下次重复排查）：
+- 「车体拖到半空不下落」不能由模型 SDF 解释：无界面 Fortress 实测旧模型与改造模型
+  落地后都是 `chassis z=0.075`、`front_mid360 z=0.2046`，两版都受重力。
+- 「下落极缓慢」是渲染链拖慢墙钟：`/world/rmul_2027/stats` 按 iterations 折算，带
+  Sensors 插件约 1.0× 实时因子，去掉传感器纯物理约 9.5×，物理本身没有被限制。
+- 未改动 `model.sdf`：雷达实际比 `lidar.pose` 的 z 低 7.5 cm 这一既存偏差仍存在，
+  单独评估，不在本次范围。
+
+见 D41：本轮实测发现雷达高度与场地规格矛盾，已按「SDF 为唯一几何来源」修正。
+
+**未覆盖（本仓无可用 GUI 环境）**：宿主 `nvidia-smi` 报 driver not loaded、无 `/dev/dri`，
+Gazebo GUI 报 `Failed to create OpenGL context`，所以「窗口里点云真的可见」只能靠
+TF 与话题的静态取证，需在有 GPU 的机器上补一次。
+
+**另一处环境坑（写进文档省下一次排查）**：用户 shell 是 zsh，`source /opt/ros/humble/setup.bash`
+在 zsh 下 `BASH_SOURCE[0]` 为空，会去当前目录找 `setup.sh` 并报「没有那个文件或目录」；
+zsh 下要用 `setup.sh` / `local_setup.sh` 后缀版本。
+
+## D41 — 雷达装位以地面基准为绝对高度，几何 TF 由 SDF 单一推出（2026-11-29）
+
+**决定**：
+- `models/diesel_sim_robot/model.sdf` 两个 link 的 `<pose>` 一律按**相对 `base_footprint`
+  地面基准的绝对装位**书写：`chassis` 给 `0 0 0`（落地后中心稳定在 0.075 = 车体半高，
+  与碰撞 box 自洽），`front_mid360` 给 `0.08 0 0.27962`（高于 200 mm 高地、低于 270 mm 隧道顶）。
+- 几何链 `base_footprint -> chassis -> front_mid360` **只由 `robot_state_publisher` 从 SDF 推出**；
+  `simulation.launch.py` 只补一条 SDF 里不存在的 `base_footprint -> body`。
+- `sentry.yaml` 的 `lidar.pose` 保持 `0.27962` 不变——它现在与物理一致，不再是「配置口径」。
+
+**为什么必须改**（实测，不是推导）：
+- Humble 的 `robot_state_publisher` 经 `sdformat_urdf` **直接吃 SDF**（早前"rsp 只吃 URDF"的判断
+  是错的）。实测它发布两条静态变换：`base_footprint -> chassis` z=0.075、
+  `chassis -> front_mid360` z=0.20462，合起来 URDF/TF 世界里雷达在 0.27962。
+  而 gz 物理里 `front_mid360` 的实际世界高度只有 **0.20462**——TF 与物理差 7.5 cm。
+- 根因：SDF 里 `front_mid360` 的 pose 在 Fortress 中被解成相对 `base_footprint` 的绝对装位，
+  而 0.27962 当年是照「相对 chassis 的偏移」写的，于是落到地面后雷达比 200 mm 高地还低。
+- 改后实测（无界面 Fortress，独立 spawn 并读 `/world/<world>/pose/info`）：
+  `chassis` z=0.07500、`front_mid360` z=0.27962，与 `sentry.yaml`、上游
+  `parameters.json` 的 279.62 mm 三层一致；TF 链 0.075+0.20462 仍是 0.27962，不再矛盾。
+- 同一次排查还纠正了两条**错误结论**：(a) 「根 link 无质量导致整车 kinematic」——旧模型与
+  改造模型实测都受重力落地；(b) 早前推算的「底盘中心 0.095、雷达 0.3746」口径整体错误，
+  以 `pose/info` 实测为准。
+
+**风险与代价**：雷达抬高 7.5 cm 会改变扫描平面——A2/A12/A15 的历史回执与新回执不能直接
+比大小，重测前必须视为不同量具。已知 `chassis` 若保留 0.075 会叠加成 0.15，故给 0。
+
+**遗留**：`base_footprint` 是空壳根 link，`kdl_parser` 会报
+`The root link base_footprint has an inertia specified in the URDF` 警告（kdl 不支持带惯量的根
+link）。当前不影响发布，是否补一个零质量 dummy 根另议。
 
 ## D60 `map_server` 必须留在根命名空间，且与自己的 lifecycle manager 同进同出
 

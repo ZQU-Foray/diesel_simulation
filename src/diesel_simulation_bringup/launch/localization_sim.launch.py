@@ -71,8 +71,6 @@ def _assemble(context, share_dir):
         share_dir, LaunchConfiguration("robot").perform(context)
     )
     lidar = robot.lidar
-    # 装位保持 profile 里的字符串口径（static_transform_publisher 按字符串吃参数）
-    lidar_pose = [str(value) for value in lidar.pose]
     robot_namespace = LaunchConfiguration("robot_namespace")
 
     sim_include = IncludeLaunchDescription(
@@ -86,6 +84,9 @@ def _assemble(context, share_dir):
             "gui": LaunchConfiguration("gui"),
             "rviz": LaunchConfiguration("rviz"),
             "rviz_config": LaunchConfiguration("rviz_config"),
+            "experiment_zero_noise": LaunchConfiguration("experiment_zero_noise"),
+            # 机体系 TF 改由 simulation 侧统一发布（D40），故障注入开关随之透传
+            "body_tf": LaunchConfiguration("body_tf"),
             "x": LaunchConfiguration("x"),
             "y": LaunchConfiguration("y"),
             "yaw": LaunchConfiguration("yaw"),
@@ -97,66 +98,9 @@ def _assemble(context, share_dir):
         }.items(),
     )
 
-    # 传感器装在 chassis 上、TF 只由静态发布器给出（SDF 里没有 joint）
-    lidar_tf = Node(
-        package="tf2_ros",
-        executable="static_transform_publisher",
-        name="front_mid360_static_tf",
-        arguments=[
-            "--frame-id",
-            robot.base_frame,
-            "--child-frame-id",
-            lidar.frame,
-            "--x",
-            lidar_pose[0],
-            "--y",
-            lidar_pose[1],
-            "--z",
-            lidar_pose[2],
-            "--roll",
-            lidar_pose[3],
-            "--pitch",
-            lidar_pose[4],
-            "--yaw",
-            lidar_pose[5],
-        ],
-        parameters=[{"use_sim_time": True}],
-    )
-
-    # point_lio 把机体帧硬编码成 `body`（laserMapping.cpp:228 点云 header、:270 odom 的
-    # child_frame_id），而定位节点要把 `body` 换算到 `base_footprint` 才收得下点云；TF 树里
-    # 没有这条父级时它一帧也吃不到，状态就冻在 INITIALIZING（实测 ready=FAIL、每 2 s 一条
-    # `TF body->base_footprint 失败`）。父只能是 `base_footprint`：它的父已经是上游里程计，
-    # 反向发 `body -> base_footprint` 会把树拆成两棵互不相连的树（tf2 单亲规则，decision.md D25）。
-    # 六个分量给 0 是实测量到的口径（恒等后 ready=PASS、准静态 1218/1218 帧 state=OK）；
-    # body 是 point_lio 自己的机体原点，实车若量出固定偏移，只改这一条参数即可。
-    body_tf = Node(
-        package="tf2_ros",
-        executable="static_transform_publisher",
-        name="body_static_tf",
-        arguments=[
-            "--frame-id",
-            robot.base_frame,
-            "--child-frame-id",
-            robot.body_frame,
-            "--x",
-            "0.0",
-            "--y",
-            "0.0",
-            "--z",
-            "0.0",
-            "--roll",
-            "0.0",
-            "--pitch",
-            "0.0",
-            "--yaw",
-            "0.0",
-        ],
-        parameters=[{"use_sim_time": True}],
-        # 默认发；`body_tf:=false` 用来复现 L1（定位节点一帧都吃不到、状态冻结在
-        # INITIALIZING；补上 i2 之后应变成 LOST + reason=`tf unavailable: ...`）。
-        condition=IfCondition(LaunchConfiguration("body_tf")),
-    )
+    # 机体系静态 TF（`base_footprint -> front_mid360` / `base_footprint -> body`）统一由
+    # simulation.launch.py 发布（D40）：本文件 include 了它，再发一份就是同一条边两个父，
+    # 违反 tf2 单亲规则（D25）。point_lio / 定位节点依赖这两条 TF，但不再由这里提供。
 
     # D32：不再启动 ign_sim_pointcloud_tool。它给规则网格点云合成不存在的逐点扫掠
     # （point_cloud_converter.cpp:74），是 D31 判定「故意正确」的假时间戳来源。现在
@@ -254,15 +198,14 @@ def _assemble(context, share_dir):
         parameters=localization_params,
     )
 
-    return [
-        sim_include,
-        lidar_tf,
-        body_tf,
-        point_lio,
-        map_server,
-        localization,
-        OpaqueFunction(function=_initial_pose),
-    ]
+    # A15: replay owns /clock + sensor topics. Starting a second Gazebo world or
+    # bridge would silently merge two publisher streams and invalidate accuracy.
+    replay_only = LaunchConfiguration("replay_only").perform(context) == "true"
+    return (
+        ([] if replay_only else [sim_include])
+        + [point_lio, map_server, localization]
+        + [OpaqueFunction(function=_initial_pose)]
+    )
 
 
 def generate_launch_description():
@@ -279,6 +222,16 @@ def generate_launch_description():
                 "robot",
                 default_value="",
                 description="config/robots/ 下的机器人规格名；留空用目录里唯一的那份",
+            ),
+            DeclareLaunchArgument(
+                "replay_only",
+                default_value="false",
+                description="A15：仅定位节点/静态 TF，不起仿真或桥；/clock 与传感器由 bag 独占",
+            ),
+            DeclareLaunchArgument(
+                "experiment_zero_noise",
+                default_value="false",
+                description="A15：实时仿真将传感器 SDF 噪声置零，回放模式不使用",
             ),
             DeclareLaunchArgument("headless", default_value="false"),
             DeclareLaunchArgument("gui", default_value="false"),
@@ -307,7 +260,8 @@ def generate_launch_description():
             DeclareLaunchArgument("lost_timeout_sec", default_value="5.0"),
             DeclareLaunchArgument("profile_enabled", default_value="false"),
             # 故障注入开关（审计 L1/L2）：关掉即可复现「仿真没有 body 帧」，
-            # 用于验证定位侧把缺帧表达成 LOST 而不是无限 INITIALIZING。
+            # 用于验证定位侧把缺帧表达成 LOST 而不是无限 INITIALIZING；TF 由
+            # simulation.launch.py 发（D40），本参数只做转发。
             DeclareLaunchArgument("body_tf", default_value="true"),
             # 下位机链路（A10、D30）：默认关，打开后 /cmd_vel 经虚拟 USB CDC 交给固件
             DeclareLaunchArgument(

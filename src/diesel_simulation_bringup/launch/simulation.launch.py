@@ -27,6 +27,7 @@ from ament_index_python.packages import (
     get_package_prefix,
     get_package_share_directory,
 )
+from diesel_sim_tools.experiment_eval import zero_noise_sdf
 from launch import LaunchDescription
 from launch.actions import (
     AppendEnvironmentVariable,
@@ -102,6 +103,50 @@ def resolve_rviz_config(share_dir, value):
             f"rviz_config 指向的配置不存在：{path}；可用配置：{', '.join(available)}"
         )
     return path
+
+
+def _static_tf(name, parent, child, xyz_rpy):
+    """起一条 `parent -> child` 的静态 TF。
+
+    外参一律按字符串吃（`static_transform_publisher` 的参数是字符串），
+    数值来自 `config/robots/<robot>.yaml`，本文件不写字面量（D29）。
+    """
+    pose = [str(value) for value in xyz_rpy]
+    return Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name=name,
+        arguments=[
+            "--frame-id",
+            parent,
+            "--child-frame-id",
+            child,
+            "--x",
+            pose[0],
+            "--y",
+            pose[1],
+            "--z",
+            pose[2],
+            "--roll",
+            pose[3],
+            "--pitch",
+            pose[4],
+            "--yaw",
+            pose[5],
+        ],
+        parameters=[{"use_sim_time": True}],
+    )
+
+
+def _body_frame_actions(context, robot):
+    """`base_footprint -> body`：point_lio 硬编码的机体帧（D25 / D40）。
+
+    六分量给 0 是实测口径（D25），不是几何推导；`body_tf:=false` 用来复现 L1
+    （缺这条时定位节点一帧都吃不到、状态冻在 INITIALIZING）。
+    """
+    if LaunchConfiguration("body_tf").perform(context) != "true":
+        return []
+    return [_static_tf("body_static_tf", robot.base_frame, robot.body_frame, [0.0] * 6)]
 
 
 def _mcu_link_actions(context, share_dir, context_values):
@@ -190,6 +235,8 @@ def _assemble(context, share_dir):
     )
     gui = LaunchConfiguration("gui").perform(context) == "true"
     headless = LaunchConfiguration("headless").perform(context) == "true"
+    zero_noise = LaunchConfiguration("experiment_zero_noise").perform(context) == "true"
+    robot_sdf = zero_noise_sdf(robot.sdf) if zero_noise else robot.sdf
 
     gz_sim_launch = os.path.join(
         get_package_share_directory("ros_gz_sim"), "launch", "gz_sim.launch.py"
@@ -246,7 +293,7 @@ def _assemble(context, share_dir):
             executable="create",
             arguments=engine_gz.spawn_args(
                 field.name,
-                robot.sdf,
+                robot_sdf,
                 robot.model,
                 LaunchConfiguration("x"),
                 LaunchConfiguration("y"),
@@ -286,6 +333,16 @@ def _assemble(context, share_dir):
             parameters=[{"use_sim_time": True, "frame_prefix": ""}],
             output="screen",
         )
+    )
+    # 机体系几何 TF 由上面的 robot_state_publisher 从 SDF 推出（D41）：
+    # `base_footprint -> chassis -> front_mid360`。Humble 的 rsp 经 sdformat_urdf 直接吃
+    # SDF，实测发布这两条静态变换，所以这里**不能**再补一条
+    # `base_footprint -> front_mid360`——同一个 child 两个父会把 tf2 树拆成两棵（D25）。
+    #
+    # 只有 `body` 是 SDF 里不存在的帧（point_lio 硬编码的机体原点），必须另发一条静态 TF；
+    # `body_tf:=false` 用来复现 L1（定位一帧也吃不到）。
+    actions.append(
+        OpaqueFunction(function=_body_frame_actions, kwargs={"robot": robot})
     )
     actions.append(OpaqueFunction(function=_rviz_node, kwargs={"share_dir": share_dir}))
     actions.append(
@@ -328,11 +385,26 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("rviz", default_value="false", description="开 RViz"),
             DeclareLaunchArgument(
+                "experiment_zero_noise",
+                default_value="false",
+                description="A15 实验：仅当前启动的 SDF 传感器噪声置零，不改 A2 默认模型",
+            ),
+            DeclareLaunchArgument(
                 "rviz_config",
                 default_value="sim.rviz",
                 description=(
                     "rviz/ 下的视图文件名（sim.rviz 验收最小集 / tune.rviz 调车全量视图），"
                     "或任意绝对路径；文件不存在时启动即报错并列出候选"
+                ),
+            ),
+            # 故障注入开关（审计 L1 / D25）：关掉即不发 `base_footprint -> body`，
+            # 用于验证定位侧把缺帧表达成 LOST 而不是无限 INITIALIZING。
+            DeclareLaunchArgument(
+                "body_tf",
+                default_value="true",
+                description=(
+                    "发 base_footprint -> body（point_lio 硬编码的机体帧）；"
+                    "false 用来复现 L1（定位一帧也吃不到）"
                 ),
             ),
             DeclareLaunchArgument(

@@ -32,6 +32,7 @@
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
 
+#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <livox_ros_driver2/msg/custom_msg.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/point_cloud2_iterator.hpp>
@@ -84,6 +85,9 @@ class LivoxMid360System : public gzsim::System,
         // diesel_localization 只订 sensor_msgs/PointCloud2（localization_node.cpp:191），
         // 与 point_lio 的 CustomMsg 不是同一类型，故同一帧点云再发一路 PointCloud2。
         this->pcTopic = sdf->Get<std::string>("pc_topic", "/livox/lidar_points").first;
+        // Gazebo ECM 的 link 世界位姿，独立于 point_lio / localization 输出。
+        // 与射线快照共用捕获的 simTime；不从桥接接收时的 /clock 猜采样时刻。
+        this->truthTopic = sdf->Get<std::string>("truth_topic", "/sim/lidar_ground_truth").first;
         this->frameId = sdf->Get<std::string>("frame_id", "front_mid360").first;
         this->linkName = sdf->Get<std::string>("link", "front_mid360").first;
         this->patternCsv = sdf->Get<std::string>("pattern_csv", "").first;
@@ -114,6 +118,8 @@ class LivoxMid360System : public gzsim::System,
             this->topic, rclcpp::SensorDataQoS());
         this->pubPc = this->node->create_publisher<sensor_msgs::msg::PointCloud2>(
             this->pcTopic, rclcpp::SensorDataQoS());
+        this->pubTruth = this->node->create_publisher<geometry_msgs::msg::PoseStamped>(
+            this->truthTopic, rclcpp::SensorDataQoS());
 
         if (this->patternCsv.empty() || !LoadPattern(this->table, this->patternCsv)) {
             std::printf("[livox] 角度表加载失败: '%s'（插件不会出点）\n", this->patternCsv.c_str());
@@ -259,6 +265,19 @@ class LivoxMid360System : public gzsim::System,
         livox_ros_driver2::msg::CustomMsg msg;
         msg.header.stamp = rclcpp::Time(simNs);
         msg.header.frame_id = this->frameId;
+        // 位姿来自 PostUpdate 时 ECM 的 worldPose(link)，不是任何定位算法输出。
+        // PoseStamped 的 header.frame_id 是 Gazebo 世界系；与两路点云严格同戳。
+        geometry_msgs::msg::PoseStamped truth;
+        truth.header.stamp = msg.header.stamp;
+        truth.header.frame_id = "map";
+        truth.pose.position.x = pose.Pos().X();
+        truth.pose.position.y = pose.Pos().Y();
+        truth.pose.position.z = pose.Pos().Z();
+        truth.pose.orientation.x = pose.Rot().X();
+        truth.pose.orientation.y = pose.Rot().Y();
+        truth.pose.orientation.z = pose.Rot().Z();
+        truth.pose.orientation.w = pose.Rot().W();
+        this->pubTruth->publish(truth);
         msg.timebase = static_cast<uint64_t>(simNs);
         msg.point_num = static_cast<uint32_t>(got);
         msg.lidar_id = 0;
@@ -319,6 +338,7 @@ class LivoxMid360System : public gzsim::System,
     rclcpp::Node::SharedPtr node;
     rclcpp::Publisher<livox_ros_driver2::msg::CustomMsg>::SharedPtr pub;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubPc;
+    rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pubTruth;
     ignition::common::ConnectionPtr sceneConn;
     ignition::common::ConnectionPtr renderConn;
     rendering::GpuRaysPtr rays;
@@ -330,6 +350,7 @@ class LivoxMid360System : public gzsim::System,
 
     std::string topic;
     std::string pcTopic;
+    std::string truthTopic;
     std::string frameId;
     std::string linkName;
     std::string patternCsv;

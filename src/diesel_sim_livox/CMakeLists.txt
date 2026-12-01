@@ -31,6 +31,7 @@ find_package(ZLIB QUIET)
 find_package(rclcpp REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(livox_ros_driver2 QUIET)
 
 set(_livox_deps_found TRUE)
@@ -53,6 +54,7 @@ if(_livox_deps_found)
         ${rclcpp_TARGETS}
         ${ament_index_cpp_TARGETS}
         ${sensor_msgs_TARGETS}
+        ${geometry_msgs_TARGETS}
         ${livox_ros_driver2_TARGETS}
     )
     # gz 通过 IGN_GAZEBO_SYSTEM_PLUGIN_PATH 找插件，装到 lib/ 即可被搜索到。

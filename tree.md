@@ -8,13 +8,13 @@
 
 ```
 diesel_simulation/
-├── README.md                                  # 本仓唯一需求来源（A0–A7 验收表）
+├── README.md                                  # 本仓唯一需求来源（A0–A15 验收表、当前复现入口）
 ├── AGENTS.md                                  # AI / 协作者规范（组织统一版）
 ├── THIRD_PARTY_NOTICES.md                     # 三方来源与许可证归属链
 ├── LICENSE                                    # Apache-2.0 全文（本仓自有代码与文档）
 ├── tree.md                                    # 本文件：目录结构与职责
-├── plan.md                                    # 当前计划与进度（可中断恢复）
-├── decision.md                                # 关键工程决策与取证留痕
+├── plan.md                                    # 顶部当前断点、旧阶段索引与历史档案
+├── decision.md                                # 按 D 编号索引的关键取舍与原始取证
 ├── CODEOWNERS                                 # Review 自动分派（§7.3 要求每仓自带）
 ├── .diesel-layer                               # 层级声明（META）
 ├── .clang-format                              # C/C++ 风格，与 platform/interfaces 同一份
@@ -30,15 +30,17 @@ diesel_simulation/
 │       ├── check_style.py                     # 文件卫生门禁：LF / UTF-8 / 末尾单空行
 │       ├── check_tree_doc.py                  # tree.md 与 git ls-files 双向一致
 │       ├── check_layer.py                     # .diesel-layer 层级声明自洽（§6.5）
-│       └── selftest.py                        # 门禁自检：注入缺陷断言三门禁会红
+│       ├── selftest.py                        # 门禁自检：注入缺陷断言三门禁会红
+│       └── tests/
+│           └── test_gate_selftest.py          #   把 selftest.py 挂到 pytest 下（可追溯用例）
 └── src/
     ├── diesel_rmul_2027_field/                 # 场地资源包（纯资产，无运行时节点）
     │   ├── package.xml                        #   ament_cmake，exec_depend ros_ign_gazebo
     │   ├── CMakeLists.txt                     #   安装 models/worlds/maps/docs/previews
     │   ├── docs/
-    │   │   ├── RMUL_2027.md                   #   场地规格：区域 / 尺寸 / 材质口径
+    │   │   ├── RMUL_2027.md                   #   场地来源、标称尺寸、STEP 现况与旧源机回执
     │   │   └── validation/
-    │   │       └── source_machine.json        #   STEP 复核：源机位姿与相机内参记录
+    │   │       └── source_machine.json        #   STEP 复核与源机测量回执（旧环境）
     │   ├── maps/
     │   │   └── rmul_2027/
     │   │       ├── rmul_2027.pgm              #   官方场地栅格（占据图母本）
@@ -104,18 +106,20 @@ diesel_simulation/
     │       └── test_field_assets.py           #   资源断言：插件前缀、地图几何、网格可解析
     ├── diesel_sim_tools/                       # 装配库：引擎调用 / 桥接契约 / profile（D29）
     │   ├── package.xml                        #   ament_cmake + ament_python_install_package
-    │   ├── CMakeLists.txt                     #   安装 Python 包 + 4 个单测
+    │   ├── CMakeLists.txt                     #   安装 Python 包 + A15 同戳校验单测
     │   ├── diesel_sim_tools/
     │   │   ├── __init__.py                    #   导出 AssemblyError
     │   │   ├── errors.py                      #   统一异常：装配输入不合法即启动失败
     │   │   ├── engine_gz.py                   #   gz 启动参数：资源路径 / 世界 / spawn / 真值
     │   │   ├── bridge.py                      #   桥接契约：加载、模板渲染、参数与重映射
     │   │   ├── profile.py                     #   场地与机器人规格读取 + 桥接占位符上下文
+    │   │   ├── experiment_eval.py             #   A15：物理真值同戳核验及可信采样时刻/base 外参换算
     │   │   └── lio_eval.py                    #   里程计漂移口径：真值插值 + 刚体对齐（D31）
     │   └── test/
     │       ├── test_engine_gz.py              #   世界/spawn 参数与缺失世界报错
     │       ├── test_bridge.py                 #   占位符缺失/残留、方向符号、契约字段校验
     │       ├── test_profile.py                #   路径解析、视场一致性、ang_bottom 口径
+    │       ├── test_experiment_eval.py        #   A15：物理真值零戳/错帧/乱序/坏姿态拒绝与外参验证
     │       └── test_lio_eval.py               #   插值边界、刚体对齐、延迟不算漂移、真漂移
     ├── diesel_sim_mcu/                        # 过渡桥：上位机侧 RoboLink 会话 ↔ gz 车体（D30）
     │   ├── package.xml                        #   ament_cmake，depend diesel_platform_core
@@ -130,13 +134,13 @@ diesel_simulation/
     │   ├── package.xml                        #   ament_cmake，livox_ros_driver2/point_lio QUIET 缺则跳过
     │   ├── CMakeLists.txt                     #   ignition-gazebo6 先于 rclcpp/livox 查找（jsoncpp 目标冲突）
     │   ├── scan_mode/
-    │   │   ├── README.md                      #   角度表来源与口径说明
+    │   │   ├── README.md                      #   官方角度表来源与快照采样时序限制
     │   │   └── mid360.csv.gz                  #   官方角度表 800000 点 = 40 帧 × 20000（line=i%4）
     │   ├── include/diesel_sim_livox/
     │   │   └── pattern.hpp                    #   PatternTable / RangeGrid / SampleFrame 纯核心 API
     │   ├── src/
     │   │   ├── pattern.cpp                    #   角度表加载 + 反深度双线性采样（不连续比 1.25）
-    │   │   └── livox_mid360_system.cpp        #   world 插件：GpuRays 2048×336 渲染线程采样，同帧发 CustomMsg + PointCloud2
+    │   │   └── livox_mid360_system.cpp        #   GpuRays 同帧发两路点云 + Gazebo ECM 独立位姿真值
     │   └── test/
     │       ├── fixtures/
     │       │   └── mini_pattern.csv           #   小型角度表夹具（单测用）
@@ -147,9 +151,9 @@ diesel_simulation/
         ├── package.xml                        #   ament_cmake，exec_depend 上游与自研包
         ├── CMakeLists.txt                     #   安装 launch/config/rviz/models/map + scripts
         ├── launch/
-        │   ├── simulation.launch.py           #   世界 + 机器人 spawn + gz 桥
-        │   ├── localization_sim.launch.py     #   点云转换 + point_lio + 定位服务
-        │   └── navigation_sim.launch.py       #   定位 + odom→base 补全 + Nav2（A3/A6）
+        │   ├── simulation.launch.py           #   世界 + spawn + gz 桥；A15 零噪声仅实验临时 SDF
+        │   ├── localization_sim.launch.py     #   点云 + point_lio + 定位；A15 replay_only 隔离仿真
+        │   └── navigation_sim.launch.py       #   定位 + Nav2；透传 A15 实验零噪声开关（默认带噪）
         ├── config/
         │   ├── bridge.yaml                    #   桥接契约：gz 话题模板 + ROS 话题 + expect
         │   ├── fields/
@@ -179,7 +183,8 @@ diesel_simulation/
         │   ├── make_manifest.py               #   地图目录 → manifest.yaml（含 sha256）
         │   ├── set_initial_pose.py            #   摆位 + 调定位 Relocalize
         │   ├── make_nav_map.py                #   官方栅格 → 导航栅格（清隧道顶投影）
-        │   ├── accept.py                      #   A2/A3/A6/A11/A12 运行时验收（ready/a2/a3/link/pio）
+        │   ├── accept.py                      #   A2/A3/A6/A11/A12 在线验收（雷达同戳物理真值、base 外参）
+        │   ├── imu_experiment.py              #   A15 /clock 轨迹、故障注入、独立真值回放报告
         │   ├── tf_relay.py                    #   D28：全局 TF 中继进 /diesel/<robot>
         │   ├── virtual_cdc.py                 #   A10：一对 PTY 顶替 USB CDC（双向中继）
         │   ├── sim_up.sh                      #   一键起整链（默认含 Nav2；--tune 调车视图）
@@ -190,12 +195,17 @@ diesel_simulation/
             ├── test_pcd_align.py              #   A5：点云投影 vs 官方地图 IoU
             ├── test_manifest.py               #   A4：清单契约 + 篡改检测
             ├── test_nav_map.py                #   A3：派生图差异有界 + 通道宽度断言
-            ├── test_localization_sim_launch.py  #   L1：launch 必须发 base_footprint -> body
-            ├── test_navigation_sim_tf_remap.py  #   M12：Nav2 进 namespace 后 tf 话题须拉回绝对名
+            ├── test_localization_sim_launch.py  #   D40：定位链不得重复发 base_footprint -> body
+            ├── test_simulation_sim_launch.py  #   D40/D41：仿真链只补 body 帧，几何链由 SDF 推出
+            ├── test_doc_trace.py              #   decision.md / plan.md 投影门禁本体（可单独跑）
+            ├── test_doc_trace_pytest.py       #   同一份 check() 的 pytest 外壳 + 反例
             ├── test_navigation_sim_launch.py  #   D60：/map 发布者与 lifecycle_manager 须同命名空间
+            ├── test_navigation_sim_tf_remap.py  #   M12：Nav2 进 namespace 后 tf 话题须拉回绝对名
+            ├── test_navigation_sim_zero_noise.py  #   A15：导航→定位→仿真零噪声开关透传回归
             ├── test_tune_configs.py           #   调车视图话题白名单 + gz GUI 插件名
             ├── test_tune_rqt.py               #   调车 rqt 启动器行为（语法 / 缺包 / 透传）
             ├── test_tune_report.py            #   调车快照：频率/失联判定 + --json 契约
+            ├── test_imu_experiment.py         #   A15：录包合同、回放冲突与独立真值外参回归
             ├── test_mcu_link_launch.py        #   A10：mcu_link 逐层转发 + 桥接契约独占
             └── test_virtual_cdc.py            #   A10：虚拟 CDC 双向字节原样、退出不留链接
 ```
