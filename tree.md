@@ -175,7 +175,7 @@ diesel_simulation/
         │   └── diesel_sim_robot/
         │       └── model.sdf                  #   仿真机器人（底盘 + mid360 + IMU）
         ├── scripts/
-        │   ├── make_pcd.py                    #   场地网格 → 先验点云（三角面格点采样）
+        │   ├── make_pcd.py                    #   场地网格 → 先验点云（格点采样 + D33 可见性裁剪）
         │   ├── make_manifest.py               #   地图目录 → manifest.yaml（含 sha256）
         │   ├── set_initial_pose.py            #   摆位 + 调定位 Relocalize
         │   ├── make_nav_map.py                #   官方栅格 → 导航栅格（清隧道顶投影）
