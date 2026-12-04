@@ -212,6 +212,6 @@ class NavigationTask:
             self.cancel(self.task["id"])
 
     def _finish(self, state, detail):
-        self.task.update(state=state, detail=detail)
+        self.task.update(state=state, detail=detail, distance_remaining=None)
         self.phase = self.handle = self.cancel_future = None
         self.cancel_requested = False

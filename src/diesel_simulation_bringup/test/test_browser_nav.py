@@ -231,12 +231,14 @@ class NavigationTaskTest(unittest.TestCase):
         self.task.cancel(task_id)
         self.assertTrue(self.task.busy)
         sent.set_result(handle)
+        self.task.task["distance_remaining"] = 0.3
         handle.cancel_goal_async.assert_called_once()
         canceled.set_result(SimpleNamespace(goals_canceling=[object()]))
         self.assertEqual(self.task.task["state"], "cancelling")
         finished.set_result(SimpleNamespace(status=GoalStatus.STATUS_CANCELED))
         self.assertFalse(self.task.busy)
         self.assertEqual(self.task.task["state"], "canceled")
+        self.assertIsNone(self.task.task["distance_remaining"])
 
     def test_target_validation_uses_rotated_grid_and_rejects_occupied_cells(self):
         validated_target = importlib.import_module(
