@@ -132,6 +132,7 @@ class BrowserNavigation(Node):
         field_name = self.declare_parameter("field", "").value
         robot_name = self.declare_parameter("robot", "").value
         self.allow_control = self.declare_parameter("allow_control", True).value
+        self.session_id = uuid4().hex
         field = profile.load_field_named(web_dir.parent, field_name)
         robot = profile.load_robot_named(web_dir.parent, robot_name)
         self.base_frame = self.declare_parameter("base_frame", robot.base_frame).value
@@ -247,6 +248,7 @@ class BrowserNavigation(Node):
             self.truth_trace.clear()
             self.pose_trace.clear()
             self.navigation.invalidate()
+            self.acceptance.request_stop("仿真时钟回拨，验收已中止")
             # 重订阅持久话题，仍在运行的地图服务可以重放栅格，无需主动再发一帧。
             self.destroy_subscription(self.map_subscription)
             self.map_subscription = self._subscribe_map()
@@ -270,6 +272,7 @@ class BrowserNavigation(Node):
             or info.resolution <= 0
             or not all(map(math.isfinite, origin.values()))
         ):
+            self._stop_tunnel_check_on_map_change()
             self.grid = self.grid_json = self.grid_revision = None
             self.navigation.invalidate()
             self.grid_status = _check("waiting", "地图帧名、尺寸、分辨率或原点无效")
@@ -284,6 +287,7 @@ class BrowserNavigation(Node):
             "cells": list(message.data),
         }
         if grid != self.grid:
+            self._stop_tunnel_check_on_map_change()
             self.navigation.invalidate()
             self.costmap = None
             self.truth_trace.clear()
@@ -296,6 +300,14 @@ class BrowserNavigation(Node):
         self.grid_status = _check(
             "ready", f"{info.width} × {info.height} · {self.map_frame}"
         )
+
+    def _stop_tunnel_check_on_map_change(self):
+        if (
+            self.grid is not None
+            and self.acceptance.busy
+            and self.acceptance.run["check"] == "a3"
+        ):
+            self.acceptance.request_stop("导航地图发生变化，穿隧道验收已中止")
 
     def _on_costmap(self, message):
         self.costmap = message
@@ -471,6 +483,7 @@ class BrowserNavigation(Node):
         self.ready = all(check["level"] == "ready" for check in checks.values())
         self.control_ready = self.allow_control and self.ready
         state = {
+            "session_id": self.session_id,
             "namespace": self.prefix or "/",
             "map_revision": self.grid_revision if self.grid is not None else None,
             "pose": pose,
@@ -517,6 +530,8 @@ class BrowserNavigation(Node):
             if data.get("check") == "a3" and not self.control_ready:
                 raise ValueError("穿隧道验收需要就绪的地图、定位与仿真真值")
             self.acceptance.start(data.get("check"))
+            if data.get("check") == "a3":
+                self.navigation.invalidate()
             return {"ok": True}
         if self.acceptance.busy:
             raise ValueError("请等待验收进程结束")

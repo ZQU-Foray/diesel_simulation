@@ -53,6 +53,8 @@ const checkLabels = {
 let grid = null;
 let snapshot = null;
 let sending = false;
+let stateRequest = 0;
+let serverSession = null;
 let scene = null;
 let sceneRequested = false;
 let sceneError = "";
@@ -253,7 +255,7 @@ function loadImage(path) {
     });
 }
 
-async function loadScene() {
+async function loadScene(session) {
     try {
         const response = await fetch("/api/scene", { signal: AbortSignal.timeout(2500) });
         if (response.status === 404) return;
@@ -262,6 +264,7 @@ async function loadScene() {
         const [texture, top] = await Promise.all([
             loadImage("/scene/texture.png"), loadImage("/scene/top.png"),
         ]);
+        if (session !== serverSession) return;
         for (const input of [sliceHeight, sliceValue]) {
             input.min = spec.min_z;
             input.max = spec.max_z;
@@ -272,10 +275,24 @@ async function loadScene() {
         sceneError = "";
         redraw();
     } catch {
+        if (session !== serverSession) return;
         sceneError = "场地图层加载失败";
         redraw();
-        setTimeout(() => { sceneRequested = false; }, 5000);
+        setTimeout(() => {
+            if (session === serverSession) sceneRequested = false;
+        }, 5000);
     }
+}
+
+function resetScene(session) {
+    serverSession = session;
+    scene = slice = null;
+    sceneError = sliceStatus = "";
+    sceneRequested = false;
+    sliceRequest += 1;
+    clearTimeout(sliceTimer);
+    showOccupancy.checked = false;
+    setView("top");
 }
 
 function setView(mode) {
@@ -327,14 +344,24 @@ sliceValue.addEventListener("change", () => {
 });
 showOccupancy.addEventListener("change", redraw);
 
+function goalDraft() {
+    return {
+        x: goalX.valueAsNumber,
+        y: goalY.valueAsNumber,
+        yaw: goalYaw.valueAsNumber * Math.PI / 180,
+    };
+}
+
 function renderControls() {
     const task = snapshot?.task;
     const run = snapshot?.acceptance;
     const mapCurrent = grid !== null && grid.revision === snapshot?.map_revision;
     const interactive = Boolean(snapshot?.control_ready && mapCurrent && !sending && !snapshot.task_busy && run?.state !== "running");
+    const draftMatches = task?.state === "previewed"
+        && Object.entries(goalDraft()).every(([key, value]) => value === task.target[key]);
     previewButton.disabled = !interactive;
     canvas.dataset.selectable = String(interactive);
-    executeButton.disabled = !interactive || task?.state !== "previewed" || task.map_revision !== grid.revision;
+    executeButton.disabled = !interactive || !draftMatches || task.map_revision !== grid.revision;
     cancelButton.disabled = sending || !snapshot?.allow_control || !task || task.state === "cancelling" || !(snapshot.task_busy || task.state === "previewed");
     fillA3Button.disabled = !snapshot?.a3_goal;
     for (const button of testButtons) {
@@ -342,9 +369,9 @@ function renderControls() {
             || (button.dataset.check === "a3" && !snapshot.control_ready);
     }
     const distance = task?.distance_remaining;
-    taskStatus.textContent = task
-        ? `${task.detail}${distance == null ? "" : ` · 剩余 ${distance.toFixed(2)} m`}`
-        : "暂无导航任务";
+    taskStatus.textContent = task?.state === "previewed" && !draftMatches
+        ? "目标已编辑，请重新预览"
+        : task ? `${task.detail}${distance == null ? "" : ` · 剩余 ${distance.toFixed(2)} m`}` : "暂无导航任务";
     testStatus.textContent = run
         ? `${run.check} · ${run.state === "running" ? "执行中" : `${run.state === "passed" ? "通过" : "失败"} · 退出码 ${run.exit_code}`}`
         : "暂无验收结果";
@@ -366,7 +393,7 @@ async function sendCommand(route, payload) {
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
-        snapshot = await readJson("/api/state");
+        await refreshState();
     } catch (error) {
         commandError.textContent = error.message;
     } finally {
@@ -378,13 +405,12 @@ async function sendCommand(route, payload) {
 function preview() {
     if (previewButton.disabled || !goalForm.reportValidity()) return;
     sendCommand("/api/goal/preview", {
-        x: goalX.valueAsNumber,
-        y: goalY.valueAsNumber,
-        yaw: goalYaw.valueAsNumber * Math.PI / 180,
+        ...goalDraft(),
         map_revision: grid.revision,
     });
 }
 
+goalForm.addEventListener("input", renderControls);
 goalForm.addEventListener("submit", event => {
     event.preventDefault();
     preview();
@@ -402,10 +428,13 @@ fillA3Button.addEventListener("click", () => {
     goalX.value = x;
     goalY.value = y;
     goalYaw.value = yaw * 180 / Math.PI;
+    renderControls();
 });
-executeButton.addEventListener("click", () => sendCommand("/api/goal/execute", {
-    task_id: snapshot.task.id, map_revision: grid.revision,
-}));
+executeButton.addEventListener("click", () => {
+    if (!executeButton.disabled) sendCommand("/api/goal/execute", {
+        task_id: snapshot.task.id, map_revision: grid.revision,
+    });
+});
 cancelButton.addEventListener("click", () => sendCommand("/api/goal/cancel", { task_id: snapshot.task.id }));
 for (const button of testButtons) {
     button.addEventListener("click", () => {
@@ -440,34 +469,40 @@ async function readJson(path, allowMissing = false) {
     return response.json();
 }
 
-async function refresh() {
+async function refreshState() {
+    const request = ++stateRequest;
     try {
         const state = await readJson("/api/state");
+        if (request !== stateRequest) return;
+        let replacement = grid;
+        if (state.map_revision === null) {
+            replacement = null;
+        } else if (state.map_revision !== grid?.revision) {
+            // 两次请求之间地图可能更新，等下一次轮询再处理不匹配的版本。
+            replacement = await readJson("/api/map", true);
+            if (request !== stateRequest) return;
+            if (replacement?.revision !== state.map_revision) replacement = null;
+        }
+        if (serverSession !== state.session_id) resetScene(state.session_id);
         if (!sceneRequested) {
             sceneRequested = true;
-            loadScene();
+            loadScene(serverSession);
+        }
+        if (replacement !== grid) {
+            grid = replacement;
+            if (grid !== null) buildRaster(grid);
         }
         setStatus(connection, "已连接", "ready");
         namespace.textContent = state.namespace;
         setStatus(readiness, state.ready ? "导航链已就绪" : "等待依赖就绪", state.ready ? "ready" : "waiting");
         renderChecks(state.checks);
 
-        if (state.map_revision === null) {
-            grid = null;
-        } else if (state.map_revision !== grid?.revision) {
-            // 两次请求之间地图可能更新。版本一致时才叠加位姿，
-            // 否则等下一次轮询重新获取。
-            const replacement = await readJson("/api/map", true);
-            grid = replacement?.revision === state.map_revision ? replacement : null;
-            if (grid !== null) {
-                buildRaster(grid);
-            }
-        }
         mapEmpty.textContent = "等待导航地图";
         snapshot = state;
         renderControls();
         drawMap(state.pose, state.checks.map_server.level !== "ready", state);
     } catch {
+        if (request !== stateRequest) return;
         setStatus(connection, "连接中断，正在重试", "waiting");
         setStatus(readiness, "等待状态更新", "waiting");
         checks.replaceChildren();
@@ -475,9 +510,12 @@ async function refresh() {
         snapshot = null;
         renderControls();
         drawMap(null, true);
-    } finally {
-        setTimeout(refresh, 1000);
     }
+}
+
+async function refresh() {
+    await refreshState();
+    setTimeout(refresh, 1000);
 }
 
 refresh();

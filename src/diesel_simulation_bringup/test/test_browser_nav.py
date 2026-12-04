@@ -2,7 +2,9 @@
 
 import importlib
 import importlib.util
+import io
 import os
+import signal
 import sys
 import time
 import unittest
@@ -121,6 +123,67 @@ class BrowserNavigationTest(unittest.TestCase):
         self.observer._on_clock(clock_at(0))
         self.assertIsNone(self.observer.grid)
         self.assertEqual(self.observer.grid_status["level"], "waiting")
+
+    def test_clock_rewind_interrupts_browser_acceptance(self):
+        self.observer.acceptance = Mock()
+        self.observer._on_clock(clock_at(90))
+        self.observer.acceptance.request_stop.assert_not_called()
+        self.observer._on_clock(clock_at(0))
+        self.observer.acceptance.request_stop.assert_called_once()
+
+    def test_map_replacement_interrupts_only_the_driving_check(self):
+        acceptance = self.observer.acceptance = Mock(busy=True)
+        acceptance.run = {"check": "a3"}
+        grid = OccupancyGrid()
+        grid.header.frame_id = "map"
+        grid.info.width = grid.info.height = 1
+        grid.info.resolution = 1.0
+        grid.info.origin.orientation.w = 1.0
+        grid.data = [0]
+        self.observer._on_map(grid)
+        self.observer._on_map(grid)
+        acceptance.request_stop.assert_not_called()
+        grid.data = [100]
+        self.observer._on_map(grid)
+        acceptance.request_stop.assert_called_once()
+        acceptance.request_stop.reset_mock()
+        acceptance.run = {"check": "ready"}
+        grid.data = [0]
+        self.observer._on_map(grid)
+        acceptance.request_stop.assert_not_called()
+
+    def test_driving_acceptance_invalidates_an_unexecuted_preview(self):
+        self.observer.navigation = Mock(busy=False)
+        self.observer.acceptance = Mock()
+        self.observer.control_ready = True
+        reply = self.observer._command("/api/test/start", {"check": "a3"})
+        self.assertEqual(reply, {"ok": True})
+        self.observer.acceptance.start.assert_called_once_with("a3")
+        self.observer.navigation.invalidate.assert_called_once()
+
+
+class BrowserAcceptanceTest(unittest.TestCase):
+    def test_scene_change_interrupts_a3_and_reports_the_child_exit(self):
+        module = importlib.import_module("browser_nav_tests")
+        acceptance = module.AcceptanceRun("/diesel/sentry", "", "")
+        child = acceptance.process = Mock()
+        child.poll.return_value = None
+        acceptance.run = {"check": "a3", "state": "running", "exit_code": None}
+        acceptance.output = io.BytesIO(b"a3 result=CANCELED verdict=FAIL\n")
+
+        acceptance.request_stop("导航地图发生变化")
+        acceptance.request_stop("仿真时钟回拨")
+        child.send_signal.assert_called_once_with(signal.SIGUSR1)
+        child.wait.assert_not_called()
+        self.assertTrue(acceptance.busy)
+
+        child.poll.return_value = 1
+        acceptance.update()
+        self.assertEqual(
+            (acceptance.run["state"], acceptance.run["exit_code"]), ("failed", 1)
+        )
+        self.assertIn("导航地图发生变化\na3 result=CANCELED", acceptance.run["output"])
+        self.assertFalse(acceptance.busy)
 
 
 class NavigationTaskTest(unittest.TestCase):

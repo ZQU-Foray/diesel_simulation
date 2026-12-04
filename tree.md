@@ -200,7 +200,7 @@ diesel_simulation/
         │   ├── browser_scene.py               #   Gazebo 网格俯视投影和高度剖面
         │   └── browser_nav_tests.py           #   固定的验收用例与进程结果
         └── test/
-            ├── test_browser_nav.py            #   A14：TF 共同时间与时钟回拨
+            ├── test_browser_nav.py            #   A14：TF 共同时间、地图回拨、目标与验收互斥
             ├── test_browser_scene.py          #   A14：显示材质、隧道剖面与 HTTP 高度范围
             ├── conftest.py                    #   pytest 收集期补 ROS 环境（缺则整进程重跑一次）
             ├── test_pcd_align.py              #   A5：点云投影 vs 官方地图 IoU
