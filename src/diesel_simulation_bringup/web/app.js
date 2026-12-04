@@ -197,7 +197,7 @@ function drawMap(pose, cached = false, state = {}) {
         return;
     }
 
-    const heightLabel = sceneMatches(grid) && view === "slice" ? ` · Z=${sliceValue.value} m` : "";
+    const heightLabel = sceneMatches(grid) && view === "slice" ? ` · Z=${sliceHeight.valueAsNumber.toFixed(3)} m` : "";
     mapMeta.textContent = `${grid.frame} · ${grid.resolution.toFixed(3)} m/格${heightLabel}${cached ? " · 缓存地图" : ""}`;
     drawLine(state.task?.map_revision === grid.revision ? state.task.path : [], "#2563eb", 2.5);
     drawLine(state.pose_trace ?? [], "#008b75", 2);
@@ -284,10 +284,11 @@ function setView(mode) {
     sliceView.setAttribute("aria-pressed", String(mode === "slice"));
 }
 
-function selectSlice(height) {
+function selectSlice(height, syncNumber = true) {
     const { min_z: min, max_z: max, step_z: step } = scene.spec;
     const z = Math.min(max, Math.max(min, Math.round(height / step) * step)).toFixed(3);
-    sliceHeight.value = sliceValue.value = z;
+    sliceHeight.value = z;
+    if (syncNumber) sliceValue.value = z;
     setView("slice");
     sliceStatus = "正在生成剖面";
     slice = null;
@@ -314,8 +315,15 @@ topView.addEventListener("click", () => {
 });
 sliceView.addEventListener("click", () => selectSlice(sliceHeight.valueAsNumber));
 sliceHeight.addEventListener("input", () => selectSlice(sliceHeight.valueAsNumber));
+sliceValue.addEventListener("input", () => {
+    if (sliceValue.value !== "" && sliceValue.validity.valid) {
+        selectSlice(sliceValue.valueAsNumber, false);
+    }
+});
 sliceValue.addEventListener("change", () => {
-    selectSlice(Number.isFinite(sliceValue.valueAsNumber) ? sliceValue.valueAsNumber : sliceHeight.valueAsNumber);
+    const height = sliceValue.valueAsNumber;
+    if (height === sliceHeight.valueAsNumber) sliceValue.value = height.toFixed(3);
+    else selectSlice(Number.isFinite(height) ? height : sliceHeight.valueAsNumber);
 });
 showOccupancy.addEventListener("change", redraw);
 

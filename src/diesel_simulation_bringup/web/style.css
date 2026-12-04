@@ -98,5 +98,5 @@ button:disabled { opacity: .5; cursor: default; }
 
 @media (max-width: 780px) {
     .layout { grid-template-columns: minmax(0, 1fr); }
-    .map-stage { height: clamp(240px, 52vh, 550px); }
+    .map-stage { height: auto; aspect-ratio: 16 / 11; }
 }
