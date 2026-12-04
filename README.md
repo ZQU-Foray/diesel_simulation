@@ -25,6 +25,7 @@ ZQU-Foray 的 RMUL 2027 3v3 **场地仿真仓**：在 Gazebo 里搭出赛季场�
 | A11 | 链路自检 | `accept.py link` 打印 `link_state` / `hello_rtt_ms` / `status_hz` / `frame_errors` / `drop_detect_ms`，并在「握手未完成、状态帧断流（持续超过 500 ms）、失联未在 500 ms 内触发」时非零退出；加 `--expect-drop` 时额外要求「链路确实断过，且从最后一帧到判定断开 ≤ 540 ms」——由人停一端触发，停不下来就是 FAIL，不把「一直没断」当成「失联检测正常」 |
 | A12 | 里程计漂移可量 | `accept.py pio` 用开环运动（静止 → 直行 → 刹停）量 `/aft_mapped_to_init` 相对真值的**位移**误差：真值插值到里程计自己的 `header.stamp`、首帧刚体对齐，运动段 `max_xy_err ≤ 0.05 m` 且 `max_yaw ≤ 0.5°`；真值位移不足 `--min-path`（默认 1.0 m）时判 FAIL（车没走起来时「误差很小」是假象）。`--passive` 时不发 `cmd_vel`，只旁路观测，用来把「里程计漂了」与「先验图配准漂了」分开。阈值来自 D31 的 A/B 实测，不是拍脑袋 |
 | A13 | 非重复扫描质量 | `accept.py livox` 对 `/livox/lidar` 断言四项（D32）：**a1_nonrepeat** 相邻帧方向集合 novelty ≥ 0.5（规则网格重复图案会趋近 0，实测 0.96）；**a2_offset** 帧内 `offset_time` 严格递增、落 5 µs 网格、覆盖一帧 [80 ms, 100 ms)；**a3_rate** 帧率 ≈ 10 Hz（仿真时间）且 nominal 采样率 = 20000 方向/帧 × 帧率 ≈ 200k 方向/s（出点数由环境命中决定，不要求 200k 点/s）；**a4_msg** `line ∈ [0,4)`、`tag` 合法、`point_num` 与实际点数一致。四项全 PASS 才 verdict=PASS |
+| A14 | 本地浏览器仿真测试 | 浏览器显示导航地图、定位与仿真真值轨迹、TF 和 Nav2 就绪状态；仿真停机或重启时淘汰旧状态。点地图或输入坐标可预览 Nav2 路径，确认后才执行，支持取消与查看真实 Action 结果。网页能运行已有 `ready`、`a2`、`a3`、`livox` 验收并显示退出码与输出。目标执行和验收互斥；危险状态、旧地图以及越界或不可通行的目标应被拒绝。 |
 | A15 | IMU 优先定位最小仿真实验链 | 在同一可重复开环轨迹上保存 `/clock`、原始 `/livox/imu`、同帧 `/livox/lidar`（CustomMsg）及 `/livox/lidar_points`（PointCloud2）、Gazebo 物理位姿独立真值和定位状态。先在独立零噪声配置验证采样时间、TF/外参、轨迹位移（缺真值、零戳或不对齐不能判精度），再分别施加 IMU 偏置／噪声和雷达遮挡／断流，记录种子、故障窗口、轨迹误差、失联漂移、`state`/`pose_valid` 失效与恢复时序。录制与回放保留时钟/QoS/帧/元数据，使现有 point_lio 与后续候选消费可比输入；无故障关卡未过不得宣称故障精度通过。A2/A12 原判据独立回归，故障无自造 PASS 阈值；候选接口与实车 IMU 标定未提供前明确标阻塞／待实车校准，轮速仅当平台真实提供且有价值时接入。 |
 
 进度与阶段划分见 `plan.md`；关键取舍见 `decision.md`。
@@ -190,6 +191,18 @@ ros2 run diesel_simulation_bringup accept.py pio --settle 8 --stop 4
 `accept.py` 每条子命令只打印单行 `key=value` 并给出 `verdict=PASS|FAIL`，
 判据与 `decision.md` D13（A2）、D18（验收脚本入库）、D31（A12）一致；没有真值时它会打印
 `ground_truth=none` 而不是假装通过。
+
+### 5.1 浏览器仿真测试（A14）
+
+在 Ubuntu 22.04 的 ROS Humble 工作区构建 `diesel_simulation_bringup`，加载该工作区的
+`install/setup.bash`。在同一 `ROS_DOMAIN_ID` 下分别运行 `sim_up.sh` 和：
+
+```bash
+ros2 run diesel_simulation_bringup browser_nav.py
+```
+
+浏览器打开 <http://localhost:18777/>。页面使用 Nav2 的 `/map` 和机器人命名空间中的定位与 TF。
+停机、失联和等地图等状态在就绪诊断区显示。
 
 ## 6. 地图判定口径（勿改而不留痕）
 

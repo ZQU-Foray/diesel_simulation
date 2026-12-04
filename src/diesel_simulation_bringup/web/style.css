@@ -1,0 +1,67 @@
+:root {
+    color-scheme: dark;
+    font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    background: #101720;
+    color: #edf3f8;
+    --surface: #18232f;
+    --border: #324353;
+    --muted: #b3c3d0;
+    --ready: #72e3ca;
+    --waiting: #f2c284;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+main { max-width: 1480px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 56px); }
+header, .section-heading, .map-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+header { margin-bottom: 24px; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(24px, 4vw, 32px); margin-bottom: 5px; }
+h2 { font-size: 16px; }
+#namespace, .legend, .map-footer, dd { color: var(--muted); font-size: 13px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 310px); gap: 16px; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+.section-heading, .map-footer { padding: 14px 16px; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid #7e8d99; }
+.free { background: #f4f7f8; }
+.occupied { background: #19232c; }
+.unknown { background: #82929e; }
+.legend .robot { background: #008b75; border-color: #72e3ca; border-radius: 50%; }
+.map-stage {
+    display: grid;
+    place-items: center;
+    height: clamp(280px, 62vh, 720px);
+    background: #0c141c;
+    border-block: 1px solid var(--border);
+    color: var(--muted);
+}
+.map-stage canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    image-rendering: pixelated;
+}
+.map-footer { font-variant-numeric: tabular-nums; }
+.health { align-self: start; padding-bottom: 4px; }
+output { display: inline-block; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; }
+#readiness { margin: 0 16px 8px; }
+[data-level="ready"] { color: var(--ready); }
+[data-level="warning"], [data-level="waiting"] { color: var(--waiting); }
+dl { margin: 0; padding: 0 16px; }
+.check { padding: 9px 0; border-top: 1px solid var(--border); }
+dt { font-size: 13px; font-weight: 600; }
+dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+
+@media (max-width: 780px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .map-stage { height: clamp(240px, 52vh, 550px); }
+}

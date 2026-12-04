@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>仿真导航观测</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/app.js" defer></script>
+</head>
+<body>
+    <main>
+        <header>
+            <div>
+                <h1>仿真导航观测</h1>
+                <div id="namespace">等待获取机器人命名空间</div>
+            </div>
+            <output id="connection" data-level="waiting" aria-live="polite">连接中</output>
+        </header>
+        <div class="layout">
+            <section aria-labelledby="map-title">
+                <div class="section-heading">
+                    <h2 id="map-title">导航栅格</h2>
+                    <div class="legend" aria-label="地图图例">
+                        <span><i class="free"></i>可通行</span>
+                        <span><i class="occupied"></i>占据</span>
+                        <span><i class="unknown"></i>未知</span>
+                        <span><i class="robot"></i>机器人</span>
+                    </div>
+                </div>
+                <div class="map-stage">
+                    <canvas id="map" aria-label="导航栅格与机器人朝向" hidden></canvas>
+                    <p id="map-empty">等待导航地图</p>
+                </div>
+                <div class="map-footer">
+                    <div id="map-meta">—</div>
+                    <div id="pose">机器人位姿暂不可用</div>
+                </div>
+            </section>
+            <section class="health" aria-labelledby="health-title">
+                <div class="section-heading"><h2 id="health-title">就绪诊断</h2></div>
+                <output id="readiness" data-level="waiting" aria-live="polite">等待仿真状态</output>
+                <dl id="checks"></dl>
+            </section>
+        </div>
+    </main>
+</body>
+</html>

@@ -166,6 +166,10 @@ diesel_simulation/
         ├── rviz/
         │   ├── sim.rviz                       #   验收最小集视图（TF / 原始点云 / 先验图）
         │   └── tune.rviz                      #   调车全量视图（代价图 / 规划 / 工具位）
+        ├── web/
+        │   ├── index.html                     #   浏览器仿真测试页
+        │   ├── app.js                         #   地图绘制与 ROS 快照轮询
+        │   └── style.css                      #   测试页布局和状态样式
         ├── map/
         │   ├── rmul_2027/
         │   │   ├── rmul_2027.pcd              #   定位先验点云（由网格采样）
@@ -189,8 +193,11 @@ diesel_simulation/
         │   ├── virtual_cdc.py                 #   A10：一对 PTY 顶替 USB CDC（双向中继）
         │   ├── sim_up.sh                      #   一键起整链（默认含 Nav2；--tune 调车视图）
         │   ├── tune_rqt.sh                    #   调车 rqt 面板组（缺哪个少哪个）
-        │   └── tune_report.py                 #   话题/TF/定位健康快照（--json 可脚本化）
+        │   ├── tune_report.py                 #   话题/TF/定位健康快照（--json 可脚本化）
+        │   ├── browser_nav.py                 #   地图、定位和 Nav2 就绪快照
+        │   └── browser_nav_http.py            #   回环 HTTP 与静态资源服务
         └── test/
+            ├── test_browser_nav.py            #   A14：TF 共同时间与时钟回拨
             ├── conftest.py                    #   pytest 收集期补 ROS 环境（缺则整进程重跑一次）
             ├── test_pcd_align.py              #   A5：点云投影 vs 官方地图 IoU
             ├── test_manifest.py               #   A4：清单契约 + 篡改检测
