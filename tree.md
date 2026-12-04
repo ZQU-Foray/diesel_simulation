@@ -197,9 +197,11 @@ diesel_simulation/
         │   ├── browser_nav.py                 #   地图、定位、真值与 Nav2 就绪快照
         │   ├── browser_nav_http.py            #   回环 HTTP、静态资源和命令队列
         │   ├── browser_nav_actions.py         #   Nav2 预览、执行、取消与结果
+        │   ├── browser_scene.py               #   Gazebo 网格俯视投影和高度剖面
         │   └── browser_nav_tests.py           #   固定的验收用例与进程结果
         └── test/
             ├── test_browser_nav.py            #   A14：TF 共同时间与时钟回拨
+            ├── test_browser_scene.py          #   A14：显示材质、隧道剖面与 HTTP 高度范围
             ├── conftest.py                    #   pytest 收集期补 ROS 环境（缺则整进程重跑一次）
             ├── test_pcd_align.py              #   A5：点云投影 vs 官方地图 IoU
             ├── test_manifest.py               #   A4：清单契约 + 篡改检测

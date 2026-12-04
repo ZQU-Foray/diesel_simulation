@@ -152,8 +152,12 @@ def check_diff(official, nav):
         raise SystemExit("FAIL: 两处开放段栅格规格无效")
     expected = {row * nav_w + col for col, row in red | blue}
     changed = {i for i, (old, new) in enumerate(zip(off_data, nav_data)) if old != new}
-    if changed != expected or any(not is_occupied(off_data[i]) or nav_data[i] != 255 for i in expected):
-        raise SystemExit(f"FAIL: 两侧只应各清 462 格（多 {len(changed - expected)} 格，少 {len(expected - changed)} 格）")
+    if changed != expected or any(
+        not is_occupied(off_data[i]) or nav_data[i] != 255 for i in expected
+    ):
+        raise SystemExit(
+            f"FAIL: 两侧只应各清 462 格（多 {len(changed - expected)} 格，少 {len(expected - changed)} 格）"
+        )
     print("差异有界 OK: 红蓝隧道各清空 462 格，支承和其余像元一致")
 
 
@@ -169,7 +173,9 @@ def check_corridor_width(nav):
             col = int((x - ORIGIN[0]) / RESOLUTION)
             run = free_run_at_column(data, width, height, col, y)
             if run < MIN_CORRIDOR_WIDTH:
-                narrow.append(f"{side} x={x:.4f} 自由带 {run:.3f} m < {MIN_CORRIDOR_WIDTH} m")
+                narrow.append(
+                    f"{side} x={x:.4f} 自由带 {run:.3f} m < {MIN_CORRIDOR_WIDTH} m"
+                )
     if narrow:
         raise SystemExit("FAIL: 隧道走廊过窄\n" + "\n".join(narrow))
     print(f"走廊宽度 OK: 各列自由带 ≥ {MIN_CORRIDOR_WIDTH:.2f} m")
@@ -220,7 +226,9 @@ def main():
     x0, x1, y0, y1 = tunnel_open_rect(parameters)
     span_x, span_y = parameters["step_verified"]["inner_field_size"]
     blue = (span_x - x1, span_x - x0, span_y - y1, span_y - y0)
-    if any(abs(actual - expected) > 1e-6 for actual, expected in zip(blue, EXPECTED_BLUE)):
+    if any(
+        abs(actual - expected) > 1e-6 for actual, expected in zip(blue, EXPECTED_BLUE)
+    ):
         raise SystemExit(f"FAIL: 蓝方开放段与规格不一致：{blue!r}")
     check_yaml(read_yaml(args.official_yaml), read_yaml(args.nav_yaml))
     check_diff(official, nav)

@@ -195,18 +195,22 @@ ros2 run diesel_simulation_bringup accept.py pio --settle 8 --stop 4
 ### 5.1 浏览器仿真测试（A14）
 
 在 Ubuntu 22.04 的 ROS Humble 工作区构建 `diesel_simulation_bringup`，加载该工作区的
-`install/setup.bash`，再启动仿真与浏览器服务：
+`install/setup.bash`，再同时启动仿真、Gazebo 窗口与网页服务：
 
 ```bash
-ros2 run diesel_simulation_bringup sim_up.sh --web
+ros2 run diesel_simulation_bringup sim_up.sh --web --gui
 ```
 
-浏览器打开 <http://localhost:18777/>。端口冲突时用 `--web-port 18778` 配置。已有仿真实例时，
+浏览器打开 <http://localhost:18777/>。只用网页时可省略 `--gui`。端口冲突时用 `--web-port 18778` 配置。已有仿真实例时，
 在同一 `ROS_DOMAIN_ID` 与安装环境运行 `ros2 run diesel_simulation_bringup browser_nav.py` 即可附着。
 `sim_up.sh --web --no-nav` 或网页节点参数 `allow_control:=false` 提供只读诊断。
 
-页面使用 Nav2 的全局 `/map` 和机器人命名空间下的定位与 TF。蓝色为预览路径，绿色为定位轨迹，
-橙色为 Gazebo 物理真值轨迹，紫框为场地规格中的 A3 隧道采样窗口。点击地图或输入 `map` 坐标后
+彩色俯视图使用 Gazebo 场地的网格、材质和贴图。红框和蓝框标出两侧的隧道开口。拖动高度滑块
+或输入米数可查看网格的水平剖面，范围 0–0.420 m，步长 0.005 m。可用 0.150 m、0.260 m
+和 0.280 m 分别查看顶板下方、顶板内部和顶板上方。
+
+勾选「导航占据」可叠加 Nav2 的全局 `/map`，粉色为占据，灰蓝色为未知。点击导航和路线预览
+始终使用 `/map`。蓝色为预览路径，绿色为定位轨迹，橙色为 Gazebo 物理真值轨迹。点击地图或输入 `map` 坐标后
 预览路径，查看目标和朝向，再确认执行。取消后等待 Nav2 返回终态。仿真暂停、地图变更或状态过期
 时，页面会更新就绪诊断并拒绝提交新导航目标。
 

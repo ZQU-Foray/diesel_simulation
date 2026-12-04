@@ -81,6 +81,7 @@ class Field:
         "nav_map",
         "official_map",
         "tunnel_rect",
+        "web_scene",
         "world",
     )
 
@@ -253,7 +254,7 @@ def load_field(path, *, share_lookup=None):
     raw = _clean(
         _load_yaml(path, where),
         where,
-        ("name", "world", "models", "maps", "nav2_params", "acceptance"),
+        ("name", "world", "models", "maps", "nav2_params", "acceptance", "web_scene"),
     )
     base_share = _base_share(path, levels=3)
 
@@ -278,6 +279,17 @@ def load_field(path, *, share_lookup=None):
         raise AssemblyError(
             f"{where} 的 acceptance.tunnel_rect 必须是 [x0, x1, y0, y1]：{rect!r}"
         )
+
+    web_scene = None
+    if "web_scene" in raw:
+        location = f"{where} 的 web_scene"
+        scene = _clean(raw["web_scene"], location, ("model", "parameters"))
+        web_scene = {
+            key: _resolve(
+                _require(scene, key, location), location, share_lookup, base_share
+            )
+            for key in ("model", "parameters")
+        }
 
     return Field(
         name=_require(raw, "name", where),
@@ -320,6 +332,7 @@ def load_field(path, *, share_lookup=None):
             float(_require(goal_raw, "yaw", f"{where} 的 goal")),
         ),
         tunnel_rect=tuple(float(value) for value in rect),
+        web_scene=web_scene,
     )
 
 

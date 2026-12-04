@@ -16,6 +16,7 @@ from ament_index_python.packages import get_package_share_directory
 from browser_nav_actions import NavigationTask, map_cell, validated_target
 from browser_nav_http import BrowserServer
 from browser_nav_tests import AcceptanceRun
+from browser_scene import BrowserScene
 from diesel_localization_ros.msg import LocalizationState
 from geometry_msgs.msg import PoseStamped
 from lifecycle_msgs.msg import State
@@ -210,7 +211,12 @@ class BrowserNavigation(Node):
             self, ComputePathToPose, f"{self.prefix}/compute_path_to_pose"
         )
         self.navigation = NavigationTask(self.planner, self.action, self.map_frame)
-        self.server = BrowserServer(port, web_dir)
+        scene = (
+            BrowserScene(field.official_map, field.web_scene, self.map_frame)
+            if field.web_scene is not None
+            else None
+        )
+        self.server = BrowserServer(port, web_dir, scene)
         self._publish_snapshot()
         # 使用单调时钟，确保 /clock 尚未发布或仿真暂停时也能更新诊断。
         self.create_timer(

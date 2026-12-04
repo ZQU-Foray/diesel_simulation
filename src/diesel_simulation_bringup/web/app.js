@@ -4,6 +4,17 @@ const canvas = document.querySelector("#map");
 const context = canvas.getContext("2d");
 const raster = document.createElement("canvas");
 const rasterContext = raster.getContext("2d");
+const occupancy = document.createElement("canvas");
+const occupancyContext = occupancy.getContext("2d");
+const sceneOptions = document.querySelector("#scene-options");
+const sceneStatus = document.querySelector("#scene-status");
+const topView = document.querySelector("#top-view");
+const sliceView = document.querySelector("#slice-view");
+const sliceHeight = document.querySelector("#slice-height");
+const sliceValue = document.querySelector("#slice-value");
+const showOccupancy = document.querySelector("#show-occupancy");
+const redTunnel = document.querySelector("#red-tunnel");
+const blueTunnel = document.querySelector("#blue-tunnel");
 const mapEmpty = document.querySelector("#map-empty");
 const mapMeta = document.querySelector("#map-meta");
 const poseLabel = document.querySelector("#pose");
@@ -42,6 +53,15 @@ const checkLabels = {
 let grid = null;
 let snapshot = null;
 let sending = false;
+let scene = null;
+let sceneRequested = false;
+let sceneError = "";
+let slice = null;
+let view = "top";
+let sliceRequest = 0;
+let sliceTimer = null;
+let sliceStatus = "";
+const DRAW_SCALE = 2;
 
 function setStatus(element, text, level) {
     element.dataset.level = level;
@@ -53,7 +73,10 @@ function setStatus(element, text, level) {
 function buildRaster(map) {
     raster.width = map.width;
     raster.height = map.height;
+    occupancy.width = map.width;
+    occupancy.height = map.height;
     const image = rasterContext.createImageData(map.width, map.height);
+    const mask = occupancyContext.createImageData(map.width, map.height);
     for (let y = 0; y < map.height; y += 1) {
         // OccupancyGrid 的原点在左下角，画布的原点在左上角。
         const canvasRow = map.height - 1 - y;
@@ -61,16 +84,20 @@ function buildRaster(map) {
             const cell = map.cells[y * map.width + x];
             const pixel = 4 * (canvasRow * map.width + x);
             if (cell < 0) {
-                image.data.set([130, 146, 158, 255], pixel);
+                image.data.set([98, 115, 128, 255], pixel);
+                mask.data.set([142, 160, 172, 110], pixel);
             } else {
-                const shade = 245 - Math.round(212 * Math.min(100, cell) / 100);
-                image.data.set([shade, shade, shade, 255], pixel);
+                const strength = Math.min(100, cell) / 100;
+                image.data.set([60 + 58 * strength, 103 - 43 * strength, 99 - 30 * strength, 255], pixel);
+                mask.data.set([237, 88, 160, Math.round(150 * strength)], pixel);
             }
         }
     }
     rasterContext.putImageData(image, 0, 0);
-    canvas.width = map.width;
-    canvas.height = map.height;
+    occupancyContext.putImageData(mask, 0, 0);
+    canvas.width = map.width * DRAW_SCALE;
+    canvas.height = map.height * DRAW_SCALE;
+    context.setTransform(DRAW_SCALE, 0, 0, DRAW_SCALE, 0, 0);
 }
 
 function mapPoint(map, pose) {
@@ -113,6 +140,50 @@ function drawLine(points, color, width) {
     context.stroke();
 }
 
+function sceneMatches(map) {
+    if (!scene || !map) return false;
+    const spec = scene.spec;
+    const near = (a, b) => Math.abs(a - b) < 1e-6;
+    return map.frame === spec.frame && map.width === spec.width && map.height === spec.height
+        && near(map.resolution, spec.resolution) && near(map.origin.x, spec.origin.x)
+        && near(map.origin.y, spec.origin.y) && near(map.origin.yaw, spec.origin.yaw);
+}
+
+function drawScene(state) {
+    const available = sceneMatches(grid);
+    sceneOptions.hidden = redTunnel.hidden = blueTunnel.hidden = !available;
+    showOccupancy.disabled = !available;
+    sceneStatus.textContent = sceneError || (scene && grid && !available
+        ? "场地与当前导航地图坐标不一致" : available && view === "slice" ? sliceStatus : "");
+    if (!grid) return;
+    if (!available) {
+        context.drawImage(raster, 0, 0);
+        if (state.tunnel_rect) drawTunnel(state.tunnel_rect, "#ff7878");
+        return;
+    }
+
+    context.fillStyle = "#252c31";
+    context.fillRect(0, 0, grid.width, grid.height);
+    if (view === "top") {
+        const [width, height] = scene.spec.field_size;
+        const corner = mapPoint(grid, { x: 0, y: height, yaw: 0 });
+        context.imageSmoothingEnabled = true;
+        context.drawImage(scene.texture, corner.x, corner.y, width / grid.resolution, height / grid.resolution);
+        context.imageSmoothingEnabled = false;
+        context.drawImage(scene.top, 0, 0);
+    } else if (slice) {
+        context.drawImage(slice, 0, 0);
+    }
+    if (showOccupancy.checked) context.drawImage(occupancy, 0, 0);
+    drawTunnel(scene.spec.tunnels.red, "#ff7878");
+    drawTunnel(scene.spec.tunnels.blue, "#66cbff");
+}
+
+function drawTunnel(rect, color) {
+    const [x0, x1, y0, y1] = rect;
+    drawLine([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], color, 1.2);
+}
+
 function drawMap(pose, cached = false, state = {}) {
     canvas.hidden = grid === null;
     mapEmpty.hidden = grid !== null;
@@ -120,17 +191,14 @@ function drawMap(pose, cached = false, state = {}) {
         ? null
         : `(${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}) m · ${Math.round(pose.yaw * 180 / Math.PI)}°`;
     poseLabel.textContent = position ?? "机器人位姿暂不可用";
+    drawScene(state);
     if (grid === null) {
         mapMeta.textContent = "—";
         return;
     }
 
-    context.drawImage(raster, 0, 0);
-    mapMeta.textContent = `${grid.frame} · ${grid.resolution.toFixed(3)} m/格${cached ? " · 缓存地图" : ""}`;
-    if (state.tunnel_rect) {
-        const [x0, x1, y0, y1] = state.tunnel_rect;
-        drawLine([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], "#8b5cf6", 1.4);
-    }
+    const heightLabel = sceneMatches(grid) && view === "slice" ? ` · Z=${sliceValue.value} m` : "";
+    mapMeta.textContent = `${grid.frame} · ${grid.resolution.toFixed(3)} m/格${heightLabel}${cached ? " · 缓存地图" : ""}`;
     drawLine(state.task?.map_revision === grid.revision ? state.task.path : [], "#2563eb", 2.5);
     drawLine(state.pose_trace ?? [], "#008b75", 2);
     drawLine(state.truth_trace ?? [], "#be6819", 2);
@@ -171,6 +239,85 @@ function drawMap(pose, cached = false, state = {}) {
     context.stroke();
     context.restore();
 }
+
+function redraw() {
+    drawMap(snapshot?.pose ?? null, snapshot?.checks.map_server.level !== "ready", snapshot ?? {});
+}
+
+function loadImage(path) {
+    return new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = path;
+    });
+}
+
+async function loadScene() {
+    try {
+        const response = await fetch("/api/scene", { signal: AbortSignal.timeout(2500) });
+        if (response.status === 404) return;
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const spec = await response.json();
+        const [texture, top] = await Promise.all([
+            loadImage("/scene/texture.png"), loadImage("/scene/top.png"),
+        ]);
+        for (const input of [sliceHeight, sliceValue]) {
+            input.min = spec.min_z;
+            input.max = spec.max_z;
+            input.step = spec.step_z;
+            input.value = "0.150";
+        }
+        scene = { spec, texture, top };
+        sceneError = "";
+        redraw();
+    } catch {
+        sceneError = "场地图层加载失败";
+        redraw();
+        setTimeout(() => { sceneRequested = false; }, 5000);
+    }
+}
+
+function setView(mode) {
+    view = mode;
+    topView.setAttribute("aria-pressed", String(mode === "top"));
+    sliceView.setAttribute("aria-pressed", String(mode === "slice"));
+}
+
+function selectSlice(height) {
+    const { min_z: min, max_z: max, step_z: step } = scene.spec;
+    const z = Math.min(max, Math.max(min, Math.round(height / step) * step)).toFixed(3);
+    sliceHeight.value = sliceValue.value = z;
+    setView("slice");
+    sliceStatus = "正在生成剖面";
+    slice = null;
+    redraw();
+    const request = ++sliceRequest;
+    clearTimeout(sliceTimer);
+    sliceTimer = setTimeout(async () => {
+        try {
+            const image = await loadImage(`/scene/slice.png?z=${z}`);
+            if (request !== sliceRequest) return;
+            slice = image;
+            sliceStatus = "";
+        } catch {
+            if (request !== sliceRequest) return;
+            sliceStatus = "剖面加载失败";
+        }
+        redraw();
+    }, 100);
+}
+
+topView.addEventListener("click", () => {
+    setView("top");
+    redraw();
+});
+sliceView.addEventListener("click", () => selectSlice(sliceHeight.valueAsNumber));
+sliceHeight.addEventListener("input", () => selectSlice(sliceHeight.valueAsNumber));
+sliceValue.addEventListener("change", () => {
+    selectSlice(Number.isFinite(sliceValue.valueAsNumber) ? sliceValue.valueAsNumber : sliceHeight.valueAsNumber);
+});
+showOccupancy.addEventListener("change", redraw);
 
 function renderControls() {
     const task = snapshot?.task;
@@ -288,6 +435,10 @@ async function readJson(path, allowMissing = false) {
 async function refresh() {
     try {
         const state = await readJson("/api/state");
+        if (!sceneRequested) {
+            sceneRequested = true;
+            loadScene();
+        }
         setStatus(connection, "已连接", "ready");
         namespace.textContent = state.namespace;
         setStatus(readiness, state.ready ? "导航链已就绪" : "等待依赖就绪", state.ready ? "ready" : "waiting");

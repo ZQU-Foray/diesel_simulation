@@ -23,6 +23,7 @@ install(
 
 install(
     FILES scripts/browser_nav_http.py scripts/browser_nav_actions.py scripts/browser_nav_tests.py
+          scripts/browser_scene.py
     DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -33,6 +34,10 @@ if(BUILD_TESTING)
     add_test(NAME browser_nav COMMAND python3 test/test_browser_nav.py
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(browser_nav PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20)
+
+    add_test(NAME browser_scene COMMAND python3 test/test_browser_scene.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(browser_scene PROPERTIES TIMEOUT 20)
 
     # A4：清单自洽 + 栅格改 1 字节必须被检出
     add_test(

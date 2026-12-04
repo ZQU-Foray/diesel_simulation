@@ -32,13 +32,24 @@ section { background: var(--surface); border: 1px solid var(--border); border-ra
 .legend { display: flex; flex-wrap: wrap; gap: 12px; }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid #7e8d99; }
-.free { background: #f4f7f8; }
-.occupied { background: #19232c; }
-.unknown { background: #82929e; }
+.legend .red { border-color: #ff7878; }
+.legend .blue { border-color: #66cbff; }
 .legend .robot { background: #008b75; border-color: #72e3ca; border-radius: 50%; }
 .legend .planned { background: #2563eb; }
 .legend .estimated { background: #008b75; }
 .legend .truth { background: #be6819; }
+.map-options, #scene-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.map-options { padding: 0 16px 12px; color: var(--muted); font-size: 13px; }
+.map-options label { display: inline-flex; align-items: center; gap: 5px; }
+.map-options button[aria-pressed="true"] { border-color: var(--ready); color: var(--ready); }
+#slice-value { width: 78px; font-variant-numeric: tabular-nums; }
+.map-options input { accent-color: var(--ready); }
+#scene-status { color: var(--waiting); }
 .map-stage {
     display: grid;
     place-items: center;
@@ -51,7 +62,6 @@ section { background: var(--surface); border: 1px solid var(--border); border-ra
     width: 100%;
     height: 100%;
     object-fit: contain;
-    image-rendering: pixelated;
 }
 .map-stage canvas[data-selectable="true"] { cursor: crosshair; }
 .map-footer { font-variant-numeric: tabular-nums; }

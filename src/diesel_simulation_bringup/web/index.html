@@ -19,19 +19,29 @@
         <div class="layout">
             <section aria-labelledby="map-title">
                 <div class="section-heading">
-                    <h2 id="map-title">导航栅格</h2>
+                    <h2 id="map-title">场地地图</h2>
                     <div class="legend" aria-label="地图图例">
-                        <span><i class="free"></i>可通行</span>
-                        <span><i class="occupied"></i>占据</span>
-                        <span><i class="unknown"></i>未知</span>
+                        <span id="red-tunnel" hidden><i class="red"></i>红方隧道</span>
+                        <span id="blue-tunnel" hidden><i class="blue"></i>蓝方隧道</span>
                         <span><i class="robot"></i>机器人</span>
                         <span><i class="planned"></i>规划路线</span>
                         <span><i class="estimated"></i>定位轨迹</span>
                         <span><i class="truth"></i>真值轨迹</span>
                     </div>
                 </div>
+                <div class="map-options">
+                    <div id="scene-options" hidden>
+                        <button id="top-view" type="button" aria-pressed="true">彩色俯视</button>
+                        <button id="slice-view" type="button" aria-pressed="false">高度剖面</button>
+                        <label for="slice-height">离地高度</label>
+                        <input id="slice-height" type="range" aria-label="剖面离地高度">
+                        <label><input id="slice-value" type="number" aria-label="剖面离地高度，米"> m</label>
+                    </div>
+                    <label title="粉色为占据，灰蓝色为未知"><input id="show-occupancy" type="checkbox" disabled> 导航占据</label>
+                    <span id="scene-status" role="status"></span>
+                </div>
                 <div class="map-stage">
-                    <canvas id="map" aria-label="导航栅格，点击地图预览目标路线" hidden></canvas>
+                    <canvas id="map" aria-label="场地地图，点击地图预览目标路线" hidden></canvas>
                     <p id="map-empty">等待导航地图</p>
                 </div>
                 <div class="map-footer">

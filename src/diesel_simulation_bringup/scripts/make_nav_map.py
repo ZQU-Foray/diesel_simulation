@@ -110,7 +110,10 @@ def tunnel_open_rectangles(parameters):
     """Return the red and blue tunnel openings in the common field frame."""
     x0, x1, y0, y1 = tunnel_open_rect(parameters)
     width, height = parameters["step_verified"]["inner_field_size"]
-    return {"red": (x0, x1, y0, y1), "blue": (width - x1, width - x0, height - y1, height - y0)}
+    return {
+        "red": (x0, x1, y0, y1),
+        "blue": (width - x1, width - x0, height - y1, height - y0),
+    }
 
 
 def rect_cells(width, height, resolution, origin, rect):
@@ -170,7 +173,9 @@ def main():
         for col, row in cells:
             data[row * width + col] = 255
         x0, x1, y0, y1 = rect
-        print(f"{side} 隧道开放段 x {x0:.3f}..{x1:.3f} y {y0:.3f}..{y1:.3f} → 清空 {len(cells)} 格")
+        print(
+            f"{side} 隧道开放段 x {x0:.3f}..{x1:.3f} y {y0:.3f}..{y1:.3f} → 清空 {len(cells)} 格"
+        )
 
     write_pgm(args.out_pgm.resolve(), width, height, maxval, data)
 

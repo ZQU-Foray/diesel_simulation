@@ -17,7 +17,8 @@ COMMAND_TIMEOUT = 2.0
 class BrowserServer(ThreadingHTTPServer):
     """供 HTTP 请求处理器读取同一次更新的 ROS 状态和地图快照。"""
 
-    def __init__(self, port, web_dir):
+    def __init__(self, port, web_dir, scene=None):
+        self.scene = scene
         self.assets = {
             "/": ("text/html; charset=utf-8", (web_dir / "index.html").read_bytes()),
             "/app.js": (
@@ -41,6 +42,7 @@ class BrowserServer(ThreadingHTTPServer):
 
     def response(self, path):
         """返回指定路由的 HTTP 状态码、媒体类型和响应体。"""
+        path, _, query = path.partition("?")
         if path in self.assets:
             return 200, *self.assets[path]
         if path in ("/api/state", "/api/map"):
@@ -50,6 +52,10 @@ class BrowserServer(ThreadingHTTPServer):
             if payload is None:
                 return 503, "application/json", b'{"error":"not_available"}'
             return 200, "application/json", payload
+        if self.scene is not None:
+            asset = self.scene.response(path, query)
+            if asset is not None:
+                return asset
         return 404, "text/plain; charset=utf-8", b"Not found"
 
 
