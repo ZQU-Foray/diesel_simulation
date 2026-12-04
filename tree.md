@@ -206,7 +206,7 @@ diesel_simulation/
             ├── test_simulation_sim_launch.py  #   D40/D41：仿真链只补 body 帧，几何链由 SDF 推出
             ├── test_doc_trace.py              #   decision.md / plan.md 投影门禁本体（可单独跑）
             ├── test_doc_trace_pytest.py       #   同一份 check() 的 pytest 外壳 + 反例
-            ├── test_navigation_sim_launch.py  #   D60：/map 发布者与 lifecycle_manager 须同命名空间
+            ├── test_navigation_sim_launch.py  #   D60/D61：/map 与生命周期、静态层订阅
             ├── test_navigation_sim_tf_remap.py  #   M12：Nav2 进 namespace 后 tf 话题须拉回绝对名
             ├── test_navigation_sim_zero_noise.py  #   A15：导航→定位→仿真零噪声开关透传回归
             ├── test_tune_configs.py           #   调车视图话题白名单 + gz GUI 插件名
