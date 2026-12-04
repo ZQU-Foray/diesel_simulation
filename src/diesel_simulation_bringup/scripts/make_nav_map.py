@@ -16,8 +16,8 @@
     A lidar-only occupancy slice differs from a chassis traversability map.
 
 因此本脚本**不改官方图**（AGENTS.md 禁改用户素材，A4/A5 的契约也不能动），而是派生一张
-导航图：逐像素复制官方图，只把「隧道开放段」的投影矩形清成自由，其余一格不动。差异因此
-可审计——`test/test_nav_map.py` 断言差异格全部落在这个矩形内。
+导航图：逐像素复制官方图，只把红蓝两处隧道开放段的投影清成自由，其余一格不动。
+`test/test_nav_map.py` 校验两处开口、镜像关系和通道宽度。
 
 清哪里、为什么是这个矩形
 ------------------------
@@ -27,8 +27,7 @@
   = 0.35 → 3.325..3.675（与 `step_verified/red_roof_xy_bounds` 的 x 分量一致）；
 - y：`highland_north_y` = 7.06 起，长 `tunnel_clear_span` = 0.8 → 7.06..7.86。
 
-7.86 以北的 140 mm 是 `tunnel_far_support`（z 0..0.25，真实不可穿越障碍），必须保持占据，
-所以矩形止于开放段末端，不按金属顶的 STEP 外廓 6.98..7.94 清。
+红方开放段止于远端支承，蓝方围绕场地中心旋转 180° 得到。两侧均保留支承以及开放段之外的屋顶。
 
 输出必须可复现
 --------------
@@ -52,6 +51,8 @@ import sys
 # 官方图与 yaml 的栅格参数必须一致，漂移时直接报错而不是悄悄派生错图
 EXPECTED_RESOLUTION = 0.025
 EXPECTED_ORIGIN = (-0.4, -0.4)
+# 坐标正好落在像元边缘时，容纳双精度镜像换算的舍入误差，避免误清相邻格。
+EDGE_EPSILON_M = 1e-9
 
 
 def read_pgm(path):
@@ -105,6 +106,13 @@ def tunnel_open_rect(parameters):
     return x0, x1, y0, y1
 
 
+def tunnel_open_rectangles(parameters):
+    """Return the red and blue tunnel openings in the common field frame."""
+    x0, x1, y0, y1 = tunnel_open_rect(parameters)
+    width, height = parameters["step_verified"]["inner_field_size"]
+    return {"red": (x0, x1, y0, y1), "blue": (width - x1, width - x0, height - y1, height - y0)}
+
+
 def rect_cells(width, height, resolution, origin, rect):
     """与矩形有任何重叠的像元索引集合（col, row），row 自上而下。
 
@@ -115,13 +123,14 @@ def rect_cells(width, height, resolution, origin, rect):
     cols = [
         col
         for col in range(width)
-        if origin[0] + col * resolution < x1 and origin[0] + (col + 1) * resolution > x0
+        if origin[0] + col * resolution < x1 - EDGE_EPSILON_M
+        and origin[0] + (col + 1) * resolution > x0 + EDGE_EPSILON_M
     ]
     rows = [
         row
         for row in range(height)
-        if origin[1] + (height - 1 - row) * resolution < y1
-        and origin[1] + (height - row) * resolution > y0
+        if origin[1] + (height - 1 - row) * resolution < y1 - EDGE_EPSILON_M
+        and origin[1] + (height - row) * resolution > y0 + EDGE_EPSILON_M
     ]
     return {(col, row) for col in cols for row in rows}
 
@@ -154,12 +163,14 @@ def main():
         raise SystemExit(f"官方图 origin yaw={origin[2]} 不为 0，不支持旋转栅格")
 
     parameters = json.loads(args.parameters.resolve().read_text(encoding="utf-8"))
-    rect = tunnel_open_rect(parameters)
-    cells = rect_cells(width, height, resolution, origin[:2], rect)
-
-    # rect_cells 返回的 row 已经是「自上而下」的行号（与 PGM 存储顺序一致），别再翻转一次
-    for col, row in cells:
-        data[row * width + col] = 255
+    print(f"官方图 {official_pgm.name} {width}x{height} 派生 → {args.out_pgm.name}")
+    for side, rect in tunnel_open_rectangles(parameters).items():
+        cells = rect_cells(width, height, resolution, origin[:2], rect)
+        # rect_cells already uses PGM row order (north to south).
+        for col, row in cells:
+            data[row * width + col] = 255
+        x0, x1, y0, y1 = rect
+        print(f"{side} 隧道开放段 x {x0:.3f}..{x1:.3f} y {y0:.3f}..{y1:.3f} → 清空 {len(cells)} 格")
 
     write_pgm(args.out_pgm.resolve(), width, height, maxval, data)
 
@@ -175,11 +186,6 @@ def main():
     args.out_yaml.resolve().write_text("\n".join(out_yaml) + "\n", encoding="utf-8")
 
     digest = hashlib.sha256(args.out_pgm.resolve().read_bytes()).hexdigest()
-    x0, x1, y0, y1 = rect
-    print(f"官方图 {official_pgm.name} {width}x{height} 派生 → {args.out_pgm.name}")
-    print(
-        f"隧道开放段 x {x0:.3f}..{x1:.3f} y {y0:.3f}..{y1:.3f} → 清空 {len(cells)} 格"
-    )
     print(f"sha256 {digest}")
     return 0
 

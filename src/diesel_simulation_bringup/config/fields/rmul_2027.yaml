@@ -13,7 +13,7 @@ models: {package: diesel_rmul_2027_field, path: models}
 maps:
   # 官方地图：A5 的比对基准，也是 diesel_localization 的 manifest 口径来源
   official: {package: diesel_rmul_2027_field, path: maps/rmul_2027/rmul_2027.yaml}
-  # 派生导航图：只清隧道顶投影（D16），Nav2 用这张
+  # 派生导航图：只清两侧隧道开放段顶板投影（D16/D63），Nav2 用这张。
   nav: {package: diesel_simulation_bringup, path: map/nav2/rmul_2027_nav.yaml}
   # 定位侧输入目录：PCD + PGM + manifest.yaml（A4 的哈希口径）
   localization: {package: diesel_simulation_bringup, path: map/rmul_2027}

@@ -3,14 +3,12 @@
 
 三条断言（口径写进 `decision.md` D16，勿改而不留痕）：
 
-1. 差异有界：派生图与官方图逐像素比较，**变自由的格必须全部落在隧道开放段投影矩形内**，
-   且矩形内原本被官方图全标占据（说明清的就是隧道顶，不是空转）。这一步是「派生图没有
-   悄悄放过围挡/高地/工作台」的唯一机械保证——差一格就可能让规划器穿墙。
-2. 通道够宽：x = 2.6/3.0/3.325/3.5/3.675/3.9/4.3 各列，y 方向存在 ≥ 0.70 m 的连续自由带
+1. 差异有界：派生图与官方图逐像素比较，只有红蓝开放段内的两组 462 格从占据变成自由。
+2. 通道够宽：红方 x = 2.6/3.0/3.3375/3.5/3.6625/3.9/4.3 各列及其蓝方对称列
+   在 y 方向存在 ≥ 0.70 m 的连续自由带
    （实测 0.75 m）。0.70 是下限：底盘宽 0.24 m + 两侧各留 0.2 m 安全余量 ≈ 0.64，再留一格
    抖动余量。
-3. 矩形来源可信：由 `parameters.json` 推出来的矩形必须等于工程上认定的
-   x 3.325..3.675 / y 7.06..7.86。参数改了脚本没跟，这条会先炸。
+3. 规格应匹配红方 x 3.325..3.675 / y 7.06..7.86 和蓝方的中心对称位置。
 
 用法：
     python3 test/test_nav_map.py [--official-pgm ...] [--nav-pgm ...]
@@ -27,6 +25,8 @@ ORIGIN = (-0.4, -0.4)
 # y 由 highland_north_y=7.06 起、长 tunnel_clear_span=0.8。与
 # parameters.json 的 step_verified/red_roof_xy_bounds 的 x 分量一致。
 EXPECTED_RECT = (3.325, 3.675, 7.06, 7.86)
+EXPECTED_BLUE = (8.325, 8.675, 0.14, 0.94)
+FIELD_SIZE = (12.0, 8.0)
 # 走廊宽度下限：底盘 0.24 m + 0.2 m 安全余量 × 2 ≈ 0.64，取 0.70 留一格抖动。
 MIN_CORRIDOR_WIDTH = 0.70
 # 取样的列：隧道在 y 7.06..7.86 沿 x 贯通（高地北缘到远端支承之间），金属顶只压住
@@ -146,54 +146,30 @@ def check_diff(official, nav):
         raise SystemExit(
             f"FAIL: 尺寸/量程不同 official=({off_w},{off_h},{off_max}) nav=({nav_w},{nav_h},{nav_max})"
         )
-    grid = rect_cells(nav_w, nav_h, EXPECTED_RECT)
-
-    opened = set()
-    closed = set()
-    for row in range(nav_h):
-        for col in range(nav_w):
-            index = row * nav_w + col
-            off_occ = is_occupied(off_data[index])
-            nav_occ = is_occupied(nav_data[index])
-            if off_occ and not nav_occ:
-                opened.add((col, row))
-            elif nav_occ and not off_occ:
-                closed.add((col, row))
-
-    if closed:
-        raise SystemExit(
-            f"FAIL: 派生图把 {len(closed)} 个自由格改成了占据（不允许新增障碍）"
-        )
-    if not opened:
-        raise SystemExit("FAIL: 派生图与官方图没有差异，隧道没被打开")
-    outside = sorted(opened - grid)
-    if outside:
-        raise SystemExit(
-            f"FAIL: {len(outside)} 个变自由的格落在隧道开放段之外，前 5 个：{outside[:5]}"
-        )
-    blocked_in_rect = {
-        cell for cell in grid if is_occupied(nav_data[cell[1] * nav_w + cell[0]])
-    }
-    if blocked_in_rect:
-        raise SystemExit(f"FAIL: 隧道开放段内仍有 {len(blocked_in_rect)} 个占据格")
-    still_occupied = sum(
-        1 for col, row in grid if is_occupied(off_data[row * nav_w + col])
-    )
-    if still_occupied:
-        print(f"官方图在隧道开放段内有 {still_occupied} 个占据格，已全部清空")
-    print(f"差异有界 OK: 仅 {len(opened)} 格 占据→自由，且全部落在隧道开放段内")
+    red = rect_cells(nav_w, nav_h, EXPECTED_RECT)
+    blue = {(nav_w - 1 - col, nav_h - 1 - row) for col, row in red}
+    if len(red) != 462 or red & blue:
+        raise SystemExit("FAIL: 两处开放段栅格规格无效")
+    expected = {row * nav_w + col for col, row in red | blue}
+    changed = {i for i, (old, new) in enumerate(zip(off_data, nav_data)) if old != new}
+    if changed != expected or any(not is_occupied(off_data[i]) or nav_data[i] != 255 for i in expected):
+        raise SystemExit(f"FAIL: 两侧只应各清 462 格（多 {len(changed - expected)} 格，少 {len(expected - changed)} 格）")
+    print("差异有界 OK: 红蓝隧道各清空 462 格，支承和其余像元一致")
 
 
 def check_corridor_width(nav):
     width, height, _maxval, data = nav
     target_y = (EXPECTED_RECT[2] + EXPECTED_RECT[3]) / 2
     narrow = []
-    for x in PROBE_X:
-        col = int((x - ORIGIN[0]) / RESOLUTION)
-        run = free_run_at_column(data, width, height, col, target_y)
-        print(f"x={x:<6.3f} 自由带 {run:.3f} m")
-        if run < MIN_CORRIDOR_WIDTH:
-            narrow.append(f"x={x} 自由带 {run:.3f} m < {MIN_CORRIDOR_WIDTH} m")
+    for side, probes, y in (
+        ("红方", PROBE_X, target_y),
+        ("蓝方", [FIELD_SIZE[0] - x for x in PROBE_X], FIELD_SIZE[1] - target_y),
+    ):
+        for x in probes:
+            col = int((x - ORIGIN[0]) / RESOLUTION)
+            run = free_run_at_column(data, width, height, col, y)
+            if run < MIN_CORRIDOR_WIDTH:
+                narrow.append(f"{side} x={x:.4f} 自由带 {run:.3f} m < {MIN_CORRIDOR_WIDTH} m")
     if narrow:
         raise SystemExit("FAIL: 隧道走廊过窄\n" + "\n".join(narrow))
     print(f"走廊宽度 OK: 各列自由带 ≥ {MIN_CORRIDOR_WIDTH:.2f} m")
@@ -241,6 +217,11 @@ def main():
     nav = read_pgm(args.nav_pgm)
 
     check_rect_source(parameters)
+    x0, x1, y0, y1 = tunnel_open_rect(parameters)
+    span_x, span_y = parameters["step_verified"]["inner_field_size"]
+    blue = (span_x - x1, span_x - x0, span_y - y1, span_y - y0)
+    if any(abs(actual - expected) > 1e-6 for actual, expected in zip(blue, EXPECTED_BLUE)):
+        raise SystemExit(f"FAIL: 蓝方开放段与规格不一致：{blue!r}")
     check_yaml(read_yaml(args.official_yaml), read_yaml(args.nav_yaml))
     check_diff(official, nav)
     check_corridor_width(nav)
