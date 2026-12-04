@@ -186,7 +186,7 @@ diesel_simulation/
         │   ├── make_pcd.py                    #   场地网格 → 先验点云（格点采样 + D33 可见性裁剪）
         │   ├── make_manifest.py               #   地图目录 → manifest.yaml（含 sha256）
         │   ├── set_initial_pose.py            #   摆位 + 调定位 Relocalize
-        │   ├── make_nav_map.py                #   官方栅格 → 导航栅格（清红蓝两侧开放段顶投影）
+        │   ├── make_nav_map.py                #   官方栅格 → 导航栅格（校正红蓝开放段的顶板投影）
         │   ├── accept.py                      #   A2/A3/A6/A11/A12 在线验收（雷达同戳物理真值、base 外参）
         │   ├── imu_experiment.py              #   A15 /clock 轨迹、故障注入、独立真值回放报告
         │   ├── tf_relay.py                    #   D28：全局 TF 中继进 /diesel/<robot>

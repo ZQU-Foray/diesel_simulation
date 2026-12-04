@@ -11,6 +11,7 @@ BRINGUP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BRINGUP / "scripts"))
 
 from browser_scene import BACKGROUND, BrowserScene
+from make_nav_map import read_pgm
 
 
 class BrowserSceneTest(unittest.TestCase):
@@ -19,6 +20,7 @@ class BrowserSceneTest(unittest.TestCase):
         field = BRINGUP.parent / "diesel_rmul_2027_field"
         maps = field / "maps/rmul_2027"
         cls.model = field / "models/rmul_2027"
+        cls.official = maps / "rmul_2027.pgm"
         cls.scene = BrowserScene(
             maps / "rmul_2027.yaml",
             {"model": cls.model / "model.sdf", "parameters": maps / "parameters.json"},
@@ -78,6 +80,20 @@ class BrowserSceneTest(unittest.TestCase):
         for query in ("", "z=NaN", "z=inf", "z=-1", "z=0.425", "z=0.15&z=0.26"):
             with self.subTest(query=query):
                 self.assertEqual(self.scene.response("/scene/slice.png", query)[0], 400)
+
+    def test_cleared_navigation_pixels_have_no_chassis_height_collision(self):
+        width, _, _, official = read_pgm(self.official)
+        _, _, _, navigation = read_pgm(BRINGUP / "map/nav2/rmul_2027_nav.pgm")
+        # The simulation chassis box is 0.15 m tall.
+        pixels = self.pixels("/scene/slice.png", "z=0.15")
+        changed = [
+            i for i, (old, new) in enumerate(zip(official, navigation)) if old != new
+        ]
+        self.assertTrue(changed)
+        for index in changed:
+            row, col = divmod(index, width)
+            offset = row * (1 + 4 * width) + 1 + 4 * col
+            self.assertEqual(pixels[offset : offset + 4], BACKGROUND, (row, col))
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@
     A lidar-only occupancy slice differs from a chassis traversability map.
 
 因此本脚本**不改官方图**（AGENTS.md 禁改用户素材，A4/A5 的契约也不能动），而是派生一张
-导航图：逐像素复制官方图，只把红蓝两处隧道开放段的投影清成自由，其余一格不动。
+导航图：逐像素复制官方图，只把红蓝两处隧道开放段的投影和跨隧道方向相邻的边缘占据清成自由。
 `test/test_nav_map.py` 校验两处开口、镜像关系和通道宽度。
 
 清哪里、为什么是这个矩形
@@ -51,8 +51,6 @@ import sys
 # 官方图与 yaml 的栅格参数必须一致，漂移时直接报错而不是悄悄派生错图
 EXPECTED_RESOLUTION = 0.025
 EXPECTED_ORIGIN = (-0.4, -0.4)
-# 坐标正好落在像元边缘时，容纳双精度镜像换算的舍入误差，避免误清相邻格。
-EDGE_EPSILON_M = 1e-9
 
 
 def read_pgm(path):
@@ -117,23 +115,21 @@ def tunnel_open_rectangles(parameters):
 
 
 def rect_cells(width, height, resolution, origin, rect):
-    """与矩形有任何重叠的像元索引集合（col, row），row 自上而下。
+    """隧道开放段与顶板边缘的候选像元（col, row），row 自上而下。
 
-    用「有重叠」而不是「中心落在矩形内」：官方图是场地网格光栅化出来的，占据格可能只
-    压到矩形半边；中心判据会留下锯齿状残留，正好把 0.8 m 通道卡死。
+    官方光栅在顶板的西/东边缘可各多出一列 25 mm 的占据。实测这些列在底盘高度没有碰撞
+    实体。沿 X 多检查一列，沿 Y 只纳入中心位于开放段的像元，以保留高地和远端支承。
     """
     x0, x1, y0, y1 = rect
     cols = [
         col
         for col in range(width)
-        if origin[0] + col * resolution < x1 - EDGE_EPSILON_M
-        and origin[0] + (col + 1) * resolution > x0 + EDGE_EPSILON_M
+        if x0 - resolution <= origin[0] + (col + 0.5) * resolution < x1 + resolution
     ]
     rows = [
         row
         for row in range(height)
-        if origin[1] + (height - 1 - row) * resolution < y1 - EDGE_EPSILON_M
-        and origin[1] + (height - row) * resolution > y0 + EDGE_EPSILON_M
+        if y0 <= origin[1] + (height - row - 0.5) * resolution < y1
     ]
     return {(col, row) for col in cols for row in rows}
 
@@ -166,15 +162,20 @@ def main():
         raise SystemExit(f"官方图 origin yaw={origin[2]} 不为 0，不支持旋转栅格")
 
     parameters = json.loads(args.parameters.resolve().read_text(encoding="utf-8"))
+    cutoff = maxval * (1 - float(yaml_values["occupied_thresh"]))
     print(f"官方图 {official_pgm.name} {width}x{height} 派生 → {args.out_pgm.name}")
     for side, rect in tunnel_open_rectangles(parameters).items():
         cells = rect_cells(width, height, resolution, origin[:2], rect)
+        changed = 0
         # rect_cells already uses PGM row order (north to south).
         for col, row in cells:
-            data[row * width + col] = 255
+            index = row * width + col
+            if data[index] < cutoff:  # trinary 官图，只清占据像元。
+                data[index] = maxval
+                changed += 1
         x0, x1, y0, y1 = rect
         print(
-            f"{side} 隧道开放段 x {x0:.3f}..{x1:.3f} y {y0:.3f}..{y1:.3f} → 清空 {len(cells)} 格"
+            f"{side} 隧道开放段 x {x0:.3f}..{x1:.3f} y {y0:.3f}..{y1:.3f} → 清空 {changed} 格"
         )
 
     write_pgm(args.out_pgm.resolve(), width, height, maxval, data)

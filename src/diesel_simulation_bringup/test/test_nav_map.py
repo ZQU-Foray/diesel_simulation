@@ -3,8 +3,8 @@
 
 三条断言（口径写进 `decision.md` D16，勿改而不留痕）：
 
-1. 差异有界：派生图与官方图逐像素比较，只有红蓝开放段内的两组 462 格从占据变成自由。
-2. 通道够宽：红方 x = 2.6/3.0/3.3375/3.5/3.6625/3.9/4.3 各列及其蓝方对称列
+1. 差异有界：只有开放段内的顶板投影及相邻的占据边缘变成自由，实际变化红方 481 / 蓝方 512 格。
+2. 通道够宽：红方 x = 2.6..4.3 的每一列及其蓝方对称列
    在 y 方向存在 ≥ 0.70 m 的连续自由带
    （实测 0.75 m）。0.70 是下限：底盘宽 0.24 m + 两侧各留 0.2 m 安全余量 ≈ 0.64，再留一格
    抖动余量。
@@ -29,10 +29,8 @@ EXPECTED_BLUE = (8.325, 8.675, 0.14, 0.94)
 FIELD_SIZE = (12.0, 8.0)
 # 走廊宽度下限：底盘 0.24 m + 0.2 m 安全余量 × 2 ≈ 0.64，取 0.70 留一格抖动。
 MIN_CORRIDOR_WIDTH = 0.70
-# 取样的列：隧道在 y 7.06..7.86 沿 x 贯通（高地北缘到远端支承之间），金属顶只压住
-# x 3.325..3.675 这一段。此处刻意取**格中心**（3.3375 / 3.6625）而不是矩形边界值 3.325 /
-# 3.675——后者正好落在光栅化后的边界格里，被顶板判为占据，测出来必然是 0，属于取错样点。
-PROBE_X = (2.6, 3.0, 3.3375, 3.5, 3.6625, 3.9, 4.3)
+# 连续覆盖进出口外侧，逐列检查顶板边缘的单格障碍。
+RED_PROBE_RANGE = (2.6, 4.3)
 YAML_MUST_MATCH = (
     "mode",
     "resolution",
@@ -87,18 +85,17 @@ def tunnel_open_rect(parameters):
 
 
 def rect_cells(width, height, rect):
-    """与矩形有重叠的像元集合，row 自上而下。"""
+    """根据官方 PGM 的中心坐标与横向一列边缘，计算允许校正的像元。"""
     x0, x1, y0, y1 = rect
     cols = [
         col
         for col in range(width)
-        if ORIGIN[0] + col * RESOLUTION < x1 and ORIGIN[0] + (col + 1) * RESOLUTION > x0
+        if x0 - RESOLUTION <= ORIGIN[0] + (col + 0.5) * RESOLUTION < x1 + RESOLUTION
     ]
     rows = [
         row
         for row in range(height)
-        if ORIGIN[1] + (height - 1 - row) * RESOLUTION < y1
-        and ORIGIN[1] + (height - row) * RESOLUTION > y0
+        if y0 <= ORIGIN[1] + (height - row - 0.5) * RESOLUTION < y1
     ]
     return {(col, row) for col in cols for row in rows}
 
@@ -110,7 +107,7 @@ def is_occupied(value):
 
 def free_run_at_column(data, width, height, col, target_y):
     """某列上包含 target_y 的连续自由带长度（米）：从 target_y 所在格向上下扩展到障碍为止。"""
-    row = round((target_y - ORIGIN[1]) / RESOLUTION)
+    row = int((target_y - ORIGIN[1]) / RESOLUTION)
     row = min(max(row, 0), height - 1)
     # PGM 自上而下存储：索引行 = height-1-row
     index_row = height - 1 - row
@@ -148,31 +145,36 @@ def check_diff(official, nav):
         )
     red = rect_cells(nav_w, nav_h, EXPECTED_RECT)
     blue = {(nav_w - 1 - col, nav_h - 1 - row) for col, row in red}
-    if len(red) != 462 or red & blue:
+    if len(red) != 512 or red & blue:
         raise SystemExit("FAIL: 两处开放段栅格规格无效")
-    expected = {row * nav_w + col for col, row in red | blue}
+    red_indices = {row * nav_w + col for col, row in red}
+    blue_indices = {row * nav_w + col for col, row in blue}
+    expected = {i for i in red_indices | blue_indices if is_occupied(off_data[i])}
     changed = {i for i, (old, new) in enumerate(zip(off_data, nav_data)) if old != new}
-    if changed != expected or any(
-        not is_occupied(off_data[i]) or nav_data[i] != 255 for i in expected
-    ):
+    if (len(changed & red_indices), len(changed & blue_indices)) != (481, 512):
+        raise SystemExit("FAIL: 红蓝两侧变化格数与已核对的官方图不一致")
+    if changed != expected or any(nav_data[i] != nav_max for i in expected):
         raise SystemExit(
-            f"FAIL: 两侧只应各清 462 格（多 {len(changed - expected)} 格，少 {len(expected - changed)} 格）"
+            f"FAIL: 两侧差异越界（多 {len(changed - expected)} 格，少 {len(expected - changed)} 格）"
         )
-    print("差异有界 OK: 红蓝隧道各清空 462 格，支承和其余像元一致")
+    print("差异有界 OK: 红方清空 481 格，蓝方清空 512 格，支承和其余像元一致")
 
 
 def check_corridor_width(nav):
     width, height, _maxval, data = nav
     target_y = (EXPECTED_RECT[2] + EXPECTED_RECT[3]) / 2
     narrow = []
-    for side, probes, y in (
-        ("红方", PROBE_X, target_y),
-        ("蓝方", [FIELD_SIZE[0] - x for x in PROBE_X], FIELD_SIZE[1] - target_y),
+    x0, x1 = RED_PROBE_RANGE
+    start, end = [int((x - ORIGIN[0]) / RESOLUTION) for x in (x0, x1)]
+    red = range(start, end + 1)
+    for side, cols, y in (
+        ("红方", red, target_y),
+        ("蓝方", [width - 1 - col for col in red], FIELD_SIZE[1] - target_y),
     ):
-        for x in probes:
-            col = int((x - ORIGIN[0]) / RESOLUTION)
+        for col in cols:
             run = free_run_at_column(data, width, height, col, y)
             if run < MIN_CORRIDOR_WIDTH:
+                x = ORIGIN[0] + (col + 0.5) * RESOLUTION
                 narrow.append(
                     f"{side} x={x:.4f} 自由带 {run:.3f} m < {MIN_CORRIDOR_WIDTH} m"
                 )
