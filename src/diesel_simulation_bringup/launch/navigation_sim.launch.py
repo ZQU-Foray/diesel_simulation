@@ -230,13 +230,31 @@ def _assemble(context, share_dir):
         condition=IfCondition(LaunchConfiguration("rqt")),
     )
 
+    browser = Node(
+        package="diesel_simulation_bringup",
+        executable="browser_nav.py",
+        name="browser_nav",
+        output="screen",
+        condition=IfCondition(LaunchConfiguration("web")),
+        parameters=[
+            {
+                "port": LaunchConfiguration("web_port"),
+                "robot_namespace": robot_namespace,
+                "base_frame": robot.base_frame,
+                "field": field.name,
+                "robot": robot.name,
+                "allow_control": LaunchConfiguration("start_nav2"),
+            }
+        ],
+    )
+
     nav2_stack = TimerAction(
         period=LaunchConfiguration("nav2_delay"),
         actions=[map_server, map_lifecycle, navigation],
         condition=IfCondition(LaunchConfiguration("start_nav2")),
     )
 
-    return [localization, *odom_bridge, rqt_tune, nav2_stack]
+    return [localization, *odom_bridge, rqt_tune, browser, nav2_stack]
 
 
 def generate_launch_description():
@@ -257,6 +275,12 @@ def generate_launch_description():
             DeclareLaunchArgument("headless", default_value="false"),
             DeclareLaunchArgument("gui", default_value="false"),
             DeclareLaunchArgument("rviz", default_value="false"),
+            DeclareLaunchArgument(
+                "web", default_value="false", description="启动本地浏览器测试页"
+            ),
+            DeclareLaunchArgument(
+                "web_port", default_value="18777", description="本地浏览器 HTTP 端口"
+            ),
             DeclareLaunchArgument(
                 "experiment_zero_noise",
                 default_value="false",

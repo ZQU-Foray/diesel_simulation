@@ -1,7 +1,17 @@
-"""在本地回环地址提供导航观测页面及只读快照。"""
+"""Serve browser snapshots and forward typed commands to the ROS executor."""
 
+import json
+from concurrent.futures import Future, TimeoutError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from queue import Full, Queue
 from threading import Lock
+
+COMMANDS = frozenset(
+    ("/api/goal/preview", "/api/goal/execute", "/api/goal/cancel", "/api/test/start")
+)
+# Commands carry only coordinates, map/task IDs or a fixed test name.
+MAX_COMMAND_BYTES = 4096
+COMMAND_TIMEOUT = 2.0
 
 
 class BrowserServer(ThreadingHTTPServer):
@@ -21,6 +31,7 @@ class BrowserServer(ThreadingHTTPServer):
         }
         self._snapshot_lock = Lock()
         self._snapshot = None, None
+        self.commands = Queue(maxsize=8)
         super().__init__(("127.0.0.1", port), BrowserHandler)
 
     def publish(self, state, grid):
@@ -43,10 +54,11 @@ class BrowserServer(ThreadingHTTPServer):
 
 
 class BrowserHandler(BaseHTTPRequestHandler):
-    """处理导航观测页面固定路由的只读请求。"""
+    """Handle same-origin JSON commands and read-only snapshots on loopback."""
 
-    def _serve(self, include_body):
-        status, media_type, payload = self.server.response(self.path)
+    timeout = 5.0
+
+    def _reply(self, status, media_type, payload, include_body=True):
         self.send_response(status)
         self.send_header("Content-Type", media_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -56,10 +68,54 @@ class BrowserHandler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
 
     def do_GET(self):
-        self._serve(include_body=True)
+        self._reply(*self.server.response(self.path))
 
     def do_HEAD(self):
-        self._serve(include_body=False)
+        self._reply(*self.server.response(self.path), include_body=False)
+
+    def _json(self, status, payload):
+        self._reply(
+            status, "application/json", json.dumps(payload, ensure_ascii=False).encode()
+        )
+
+    def do_POST(self):
+        port = self.server.server_port
+        host = self.headers.get("Host")
+        origin = self.headers.get("Origin")
+        allowed = (f"localhost:{port}", f"127.0.0.1:{port}")
+        if host not in allowed or (origin is not None and origin != f"http://{host}"):
+            self._json(403, {"error": "仅允许从本地同源页面提交命令"})
+            return
+        if self.path not in COMMANDS:
+            self._json(404, {"error": "未知命令"})
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= MAX_COMMAND_BYTES:
+                self._json(413, {"error": "命令长度无效"})
+                return
+            if self.headers.get_content_type() != "application/json":
+                self._json(415, {"error": "命令必须使用 JSON"})
+                return
+            payload = json.loads(self.rfile.read(size))
+        except (ValueError, RecursionError):
+            self._json(400, {"error": "命令 JSON 无效"})
+            return
+        if not isinstance(payload, dict):
+            self._json(400, {"error": "命令必须是 JSON 对象"})
+            return
+
+        result = Future()
+        try:
+            self.server.commands.put_nowait((self.path, payload, result))
+            status, reply = result.result(timeout=COMMAND_TIMEOUT)
+        except Full:
+            status, reply = 503, {"error": "命令队列已满"}
+        except TimeoutError:
+            canceled = result.cancel()
+            detail = "命令未提交" if canceled else "提交状态未知，请查看任务状态"
+            status, reply = 503, {"error": f"ROS 响应超时，{detail}"}
+        self._json(status, reply)
 
     def log_message(self, format, *args):
         # 忽略例行轮询的访问日志，便于在终端查看 ROS 状态。

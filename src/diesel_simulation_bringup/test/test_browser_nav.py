@@ -6,11 +6,17 @@ import os
 import sys
 import time
 import unittest
+from concurrent.futures import Future
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import rclpy
-from geometry_msgs.msg import TransformStamped
+from action_msgs.msg import GoalStatus
+from builtin_interfaces.msg import Time as Stamp
+from geometry_msgs.msg import PoseStamped, TransformStamped
 from nav_msgs.msg import OccupancyGrid
+from nav_msgs.msg import Path as NavPath
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rosgraph_msgs.msg import Clock
@@ -115,6 +121,77 @@ class BrowserNavigationTest(unittest.TestCase):
         self.observer._on_clock(clock_at(0))
         self.assertIsNone(self.observer.grid)
         self.assertEqual(self.observer.grid_status["level"], "waiting")
+
+
+class NavigationTaskTest(unittest.TestCase):
+    def setUp(self):
+        module = importlib.import_module("browser_nav_actions")
+        self.planner = Mock()
+        self.navigator = Mock()
+        self.task = module.NavigationTask(self.planner, self.navigator, "map")
+        self.target = {"x": 0.5, "y": 0.5, "yaw": 0.0}
+
+    def action(self, client):
+        sent, finished, canceled = Future(), Future(), Future()
+        handle = Mock(accepted=True)
+        handle.get_result_async.return_value = finished
+        handle.cancel_goal_async.return_value = canceled
+        client.send_goal_async.return_value = sent
+        return sent, finished, canceled, handle
+
+    def preview(self):
+        sent, finished, _, handle = self.action(self.planner)
+        task_id = self.task.preview(self.target, "map-1", Stamp(sec=2))
+        sent.set_result(handle)
+        path = NavPath(poses=[PoseStamped()])
+        path.header.frame_id = "map"
+        finished.set_result(
+            SimpleNamespace(
+                status=GoalStatus.STATUS_SUCCEEDED,
+                result=SimpleNamespace(path=path),
+            )
+        )
+        self.assertEqual(self.task.task["state"], "previewed")
+        return task_id
+
+    def test_preview_does_not_execute_and_stale_revision_is_rejected(self):
+        task_id = self.preview()
+        self.navigator.send_goal_async.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "预览已经失效"):
+            self.task.execute(task_id, "map-2", Stamp(sec=3))
+        self.navigator.send_goal_async.assert_not_called()
+
+    def test_cancel_during_goal_submission_waits_for_actual_result(self):
+        task_id = self.preview()
+        sent, finished, canceled, handle = self.action(self.navigator)
+        self.task.execute(task_id, "map-1", Stamp(sec=3))
+        self.task.cancel(task_id)
+        self.assertTrue(self.task.busy)
+        sent.set_result(handle)
+        handle.cancel_goal_async.assert_called_once()
+        canceled.set_result(SimpleNamespace(goals_canceling=[object()]))
+        self.assertEqual(self.task.task["state"], "cancelling")
+        finished.set_result(SimpleNamespace(status=GoalStatus.STATUS_CANCELED))
+        self.assertFalse(self.task.busy)
+        self.assertEqual(self.task.task["state"], "canceled")
+
+    def test_target_validation_uses_rotated_grid_and_rejects_occupied_cells(self):
+        validated_target = importlib.import_module(
+            "browser_nav_actions"
+        ).validated_target
+        grid = {
+            "origin": {"x": 2.0, "y": 3.0, "yaw": 1.5707963267948966},
+            "resolution": 1.0,
+            "width": 2,
+            "height": 1,
+            "cells": [0, 100],
+        }
+        target = {"x": 1.5, "y": 3.5, "yaw": 0.0}
+        self.assertEqual(validated_target(grid, target), target)
+        with self.assertRaisesRegex(ValueError, "占据"):
+            validated_target(grid, dict(target, y=4.5))
+        with self.assertRaisesRegex(ValueError, "有限"):
+            validated_target(grid, dict(target, x=float("nan")))
 
 
 if __name__ == "__main__":

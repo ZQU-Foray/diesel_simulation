@@ -195,14 +195,23 @@ ros2 run diesel_simulation_bringup accept.py pio --settle 8 --stop 4
 ### 5.1 浏览器仿真测试（A14）
 
 在 Ubuntu 22.04 的 ROS Humble 工作区构建 `diesel_simulation_bringup`，加载该工作区的
-`install/setup.bash`。在同一 `ROS_DOMAIN_ID` 下分别运行 `sim_up.sh` 和：
+`install/setup.bash`，再启动仿真与浏览器服务：
 
 ```bash
-ros2 run diesel_simulation_bringup browser_nav.py
+ros2 run diesel_simulation_bringup sim_up.sh --web
 ```
 
-浏览器打开 <http://localhost:18777/>。页面使用 Nav2 的 `/map` 和机器人命名空间中的定位与 TF。
-停机、失联和等地图等状态在就绪诊断区显示。
+浏览器打开 <http://localhost:18777/>。端口冲突时用 `--web-port 18778` 配置。已有仿真实例时，
+在同一 `ROS_DOMAIN_ID` 与安装环境运行 `ros2 run diesel_simulation_bringup browser_nav.py` 即可附着。
+`sim_up.sh --web --no-nav` 或网页节点参数 `allow_control:=false` 提供只读诊断。
+
+页面使用 Nav2 的全局 `/map` 和机器人命名空间下的定位与 TF。蓝色为预览路径，绿色为定位轨迹，
+橙色为 Gazebo 物理真值轨迹，紫框为场地规格中的 A3 隧道采样窗口。点击地图或输入 `map` 坐标后
+预览路径，查看目标和朝向，再确认执行。取消后等待 Nav2 返回终态。仿真暂停、地图变更或状态过期
+时，页面会更新就绪诊断并拒绝提交新导航目标。
+
+验收区通过 `accept.py` 执行 `ready`、`a2`、`a3` 和 `livox`，保留原有判据和退出码。
+穿隧道验收会发起独立导航，结束当前任务后再执行。网页服务绑定回环地址。
 
 ## 6. 地图判定口径（勿改而不留痕）
 

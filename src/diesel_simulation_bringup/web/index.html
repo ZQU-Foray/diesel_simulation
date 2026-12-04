@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>仿真导航观测</title>
+    <title>RMUL 仿真测试</title>
     <link rel="stylesheet" href="/style.css">
     <script src="/app.js" defer></script>
 </head>
@@ -11,7 +11,7 @@
     <main>
         <header>
             <div>
-                <h1>仿真导航观测</h1>
+                <h1>RMUL 仿真测试</h1>
                 <div id="namespace">等待获取机器人命名空间</div>
             </div>
             <output id="connection" data-level="waiting" aria-live="polite">连接中</output>
@@ -25,10 +25,13 @@
                         <span><i class="occupied"></i>占据</span>
                         <span><i class="unknown"></i>未知</span>
                         <span><i class="robot"></i>机器人</span>
+                        <span><i class="planned"></i>规划路线</span>
+                        <span><i class="estimated"></i>定位轨迹</span>
+                        <span><i class="truth"></i>真值轨迹</span>
                     </div>
                 </div>
                 <div class="map-stage">
-                    <canvas id="map" aria-label="导航栅格与机器人朝向" hidden></canvas>
+                    <canvas id="map" aria-label="导航栅格，点击地图预览目标路线" hidden></canvas>
                     <p id="map-empty">等待导航地图</p>
                 </div>
                 <div class="map-footer">
@@ -40,6 +43,37 @@
                 <div class="section-heading"><h2 id="health-title">就绪诊断</h2></div>
                 <output id="readiness" data-level="waiting" aria-live="polite">等待仿真状态</output>
                 <dl id="checks"></dl>
+            </section>
+            <section class="controls" aria-labelledby="goal-title">
+                <div class="section-heading"><h2 id="goal-title">导航目标</h2></div>
+                <div class="section-body">
+                    <form id="goal-form">
+                        <label>X（米） <input id="goal-x" type="number" step="any" required></label>
+                        <label>Y（米） <input id="goal-y" type="number" step="any" required></label>
+                        <label>朝向（度） <input id="goal-yaw" type="number" step="any" value="0" required></label>
+                        <button id="preview" type="submit" disabled>预览路线</button>
+                    </form>
+                    <div class="actions">
+                        <button id="execute" type="button" disabled>确认执行</button>
+                        <button id="cancel" type="button" disabled>取消任务</button>
+                        <button id="fill-a3" type="button" disabled>填入穿隧道目标</button>
+                    </div>
+                    <p id="task-status" role="status">暂无导航任务</p>
+                    <p id="command-error" role="alert"></p>
+                </div>
+            </section>
+            <section class="controls" aria-labelledby="tests-title">
+                <div class="section-heading"><h2 id="tests-title">仿真验收</h2></div>
+                <div class="section-body">
+                    <div id="test-buttons" class="actions">
+                        <button data-check="ready" type="button" disabled>整链就绪</button>
+                        <button data-check="a2" type="button" disabled>定位精度</button>
+                        <button data-check="a3" type="button" disabled>穿隧道</button>
+                        <button data-check="livox" type="button" disabled>Livox 扫描</button>
+                    </div>
+                    <p id="test-status" role="status">暂无验收结果</p>
+                    <pre id="test-output" hidden></pre>
+                </div>
             </section>
         </div>
     </main>

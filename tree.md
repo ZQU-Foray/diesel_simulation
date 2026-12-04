@@ -191,11 +191,13 @@ diesel_simulation/
         │   ├── imu_experiment.py              #   A15 /clock 轨迹、故障注入、独立真值回放报告
         │   ├── tf_relay.py                    #   D28：全局 TF 中继进 /diesel/<robot>
         │   ├── virtual_cdc.py                 #   A10：一对 PTY 顶替 USB CDC（双向中继）
-        │   ├── sim_up.sh                      #   一键起整链（默认含 Nav2；--tune 调车视图）
+        │   ├── sim_up.sh                      #   一键起整链（--tune 调车视图；--web 浏览器）
         │   ├── tune_rqt.sh                    #   调车 rqt 面板组（缺哪个少哪个）
         │   ├── tune_report.py                 #   话题/TF/定位健康快照（--json 可脚本化）
-        │   ├── browser_nav.py                 #   地图、定位和 Nav2 就绪快照
-        │   └── browser_nav_http.py            #   回环 HTTP 与静态资源服务
+        │   ├── browser_nav.py                 #   地图、定位、真值与 Nav2 就绪快照
+        │   ├── browser_nav_http.py            #   回环 HTTP、静态资源和命令队列
+        │   ├── browser_nav_actions.py         #   Nav2 预览、执行、取消与结果
+        │   └── browser_nav_tests.py           #   固定的验收用例与进程结果
         └── test/
             ├── test_browser_nav.py            #   A14：TF 共同时间与时钟回拨
             ├── conftest.py                    #   pytest 收集期补 ROS 环境（缺则整进程重跑一次）

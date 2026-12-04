@@ -21,7 +21,10 @@ install(
     DESTINATION lib/${PROJECT_NAME}
 )
 
-install(FILES scripts/browser_nav_http.py DESTINATION lib/${PROJECT_NAME})
+install(
+    FILES scripts/browser_nav_http.py scripts/browser_nav_actions.py scripts/browser_nav_tests.py
+    DESTINATION lib/${PROJECT_NAME}
+)
 
 if(BUILD_TESTING)
     # 纯 python 断言用原生 ctest（ament_add_test 需要 gtest 风格结果文件）
