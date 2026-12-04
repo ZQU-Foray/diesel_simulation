@@ -53,12 +53,15 @@ section { background: var(--surface); border: 1px solid var(--border); border-ra
 .map-stage {
     display: grid;
     place-items: center;
+    position: relative;
     height: clamp(280px, 62vh, 720px);
     background: #0c141c;
     border-block: 1px solid var(--border);
     color: var(--muted);
 }
 .map-stage canvas {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: contain;
