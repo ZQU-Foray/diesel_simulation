@@ -40,6 +40,8 @@ import shutil
 import sys
 import tempfile
 
+import yaml
+
 PKG_DIR = pathlib.Path(__file__).resolve().parents[1]
 PKG_NAME = "diesel_simulation_bringup"
 REPO_ROOT = PKG_DIR.parents[1]
@@ -408,6 +410,7 @@ def _declared_defaults():
 def main() -> int:
     try:
         problems = problems_in()
+        test_costmaps_subscribe_to_shared_map()
     except AssertionError as exc:
         print(f"FAIL：{exc}")
         return 1
@@ -426,6 +429,15 @@ def test_map_server_and_lifecycle_share_namespace():
     """pytest 入口：整棵描述树必须没有问题。"""
     problems = problems_in()
     assert not problems, "；".join(problems)
+
+
+def test_costmaps_subscribe_to_shared_map():
+    """两个 Nav2 静态层都要订阅根地图，避免相对话题名被机器人命名空间吞掉。"""
+    params_path = PKG_DIR / "config" / "nav2_params_sim.yaml"
+    params = yaml.safe_load(params_path.read_text(encoding="utf-8"))
+    for name in ("local_costmap", "global_costmap"):
+        static = params[name][name]["ros__parameters"]["static_layer"]
+        assert static.get("map_topic") == MAP_TOPIC, f"{name} 未订阅 {MAP_TOPIC}"
 
 
 def _cleanup() -> None:

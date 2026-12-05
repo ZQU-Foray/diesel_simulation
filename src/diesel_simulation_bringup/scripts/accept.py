@@ -24,6 +24,7 @@
 
 import argparse
 import math
+import signal
 import sys
 import time
 from collections import deque
@@ -317,7 +318,9 @@ def wait_ready(node, deadline_s):
     start = time.monotonic()
     marks = {}
     lifecycle_checked = {}
-    while time.monotonic() - start < deadline_s:
+    while time.monotonic() - start < deadline_s and not getattr(
+        node, "stop_requested", False
+    ):
         rclpy.spin_once(node, timeout_sec=0.05)
         elapsed = time.monotonic() - start
 
@@ -748,7 +751,9 @@ def cmd_a3(node, args):
     if not ok:
         log_kv(
             "a3 ",
-            result="NOT_READY",
+            result=(
+                "CANCELED" if getattr(node, "stop_requested", False) else "NOT_READY"
+            ),
             ready_delay_s=marks.get("controller_server", "timeout"),
             last_state=node.last_state or "none",
             verdict="FAIL",
@@ -759,7 +764,13 @@ def cmd_a3(node, args):
     client = ActionClient(
         node, NavigateToPose, f"{args.namespace.rstrip('/')}/navigate_to_pose"
     )
-    if not client.wait_for_server(timeout_sec=float(args.deadline)):
+    action_deadline = time.monotonic() + args.deadline
+    while not client.server_is_ready() and time.monotonic() < action_deadline:
+        if getattr(node, "stop_requested", False):
+            log_kv("a3 ", result="CANCELED", verdict="FAIL")
+            return 1
+        rclpy.spin_once(node, timeout_sec=0.05)
+    if not client.server_is_ready():
         log_kv("a3 ", result="NO_ACTION_SERVER", verdict="FAIL")
         return 1
 
@@ -790,7 +801,11 @@ def cmd_a3(node, args):
     truth_aligned = 0
     truth_fallback = 0
     next_sample = time.monotonic()
-    while not result_future.done() and time.monotonic() - send_start < args.timeout:
+    while (
+        not result_future.done()
+        and not getattr(node, "stop_requested", False)
+        and time.monotonic() - send_start < args.timeout
+    ):
         rclpy.spin_once(node, timeout_sec=0.02)
         now = time.monotonic()
         if now < next_sample:
@@ -824,7 +839,17 @@ def cmd_a3(node, args):
 
     timed_out = not result_future.done()
     if timed_out:
+        # Browser shutdown uses SIGUSR1 so ROS remains alive long enough to cancel its goal.
+        interrupted = getattr(node, "stop_requested", False)
+        goal_handle.cancel_goal_async()
+        rclpy.spin_until_future_complete(node, result_future, timeout_sec=5.0)
         result_name = "TIMEOUT"
+        if interrupted:
+            result_name = (
+                "CANCELED"
+                if result_future.done() and result_future.result().status == 5
+                else "CANCEL_UNCONFIRMED"
+            )
     else:
         status = result_future.result().status
         result_name = {
@@ -1092,7 +1117,15 @@ def main(argv=None):
             return cmd_livox(node, args)
         if args.command == "pio":
             return cmd_pio(node, args)
-        return cmd_a3(node, args)
+        node.stop_requested = False
+        previous_handler = signal.signal(
+            signal.SIGUSR1,
+            lambda _signum, _frame: setattr(node, "stop_requested", True),
+        )
+        try:
+            return cmd_a3(node, args)
+        finally:
+            signal.signal(signal.SIGUSR1, previous_handler)
     finally:
         node.destroy_node()
         rclpy.shutdown()

@@ -166,6 +166,10 @@ diesel_simulation/
         ├── rviz/
         │   ├── sim.rviz                       #   验收最小集视图（TF / 原始点云 / 先验图）
         │   └── tune.rviz                      #   调车全量视图（代价图 / 规划 / 工具位）
+        ├── web/
+        │   ├── index.html                     #   浏览器仿真测试页
+        │   ├── app.js                         #   地图绘制与 ROS 快照轮询
+        │   └── style.css                      #   测试页布局和状态样式
         ├── map/
         │   ├── rmul_2027/
         │   │   ├── rmul_2027.pcd              #   定位先验点云（由网格采样）
@@ -182,15 +186,22 @@ diesel_simulation/
         │   ├── make_pcd.py                    #   场地网格 → 先验点云（格点采样 + D33 可见性裁剪）
         │   ├── make_manifest.py               #   地图目录 → manifest.yaml（含 sha256）
         │   ├── set_initial_pose.py            #   摆位 + 调定位 Relocalize
-        │   ├── make_nav_map.py                #   官方栅格 → 导航栅格（清隧道顶投影）
+        │   ├── make_nav_map.py                #   官方栅格 → 导航栅格（校正红蓝开放段的顶板投影）
         │   ├── accept.py                      #   A2/A3/A6/A11/A12 在线验收（雷达同戳物理真值、base 外参）
         │   ├── imu_experiment.py              #   A15 /clock 轨迹、故障注入、独立真值回放报告
         │   ├── tf_relay.py                    #   D28：全局 TF 中继进 /diesel/<robot>
         │   ├── virtual_cdc.py                 #   A10：一对 PTY 顶替 USB CDC（双向中继）
-        │   ├── sim_up.sh                      #   一键起整链（默认含 Nav2；--tune 调车视图）
+        │   ├── sim_up.sh                      #   一键起整链（--tune 调车视图；--web 浏览器）
         │   ├── tune_rqt.sh                    #   调车 rqt 面板组（缺哪个少哪个）
-        │   └── tune_report.py                 #   话题/TF/定位健康快照（--json 可脚本化）
+        │   ├── tune_report.py                 #   话题/TF/定位健康快照（--json 可脚本化）
+        │   ├── browser_nav.py                 #   地图、定位、真值与 Nav2 就绪快照
+        │   ├── browser_nav_http.py            #   回环 HTTP、静态资源和命令队列
+        │   ├── browser_nav_actions.py         #   Nav2 预览、执行、取消与结果
+        │   ├── browser_scene.py               #   Gazebo 网格俯视投影和高度剖面
+        │   └── browser_nav_tests.py           #   固定的验收用例与进程结果
         └── test/
+            ├── test_browser_nav.py            #   A14：TF 共同时间、地图回拨、目标与验收互斥
+            ├── test_browser_scene.py          #   A14：显示材质、隧道剖面与 HTTP 高度范围
             ├── conftest.py                    #   pytest 收集期补 ROS 环境（缺则整进程重跑一次）
             ├── test_pcd_align.py              #   A5：点云投影 vs 官方地图 IoU
             ├── test_manifest.py               #   A4：清单契约 + 篡改检测
@@ -199,7 +210,7 @@ diesel_simulation/
             ├── test_simulation_sim_launch.py  #   D40/D41：仿真链只补 body 帧，几何链由 SDF 推出
             ├── test_doc_trace.py              #   decision.md / plan.md 投影门禁本体（可单独跑）
             ├── test_doc_trace_pytest.py       #   同一份 check() 的 pytest 外壳 + 反例
-            ├── test_navigation_sim_launch.py  #   D60：/map 发布者与 lifecycle_manager 须同命名空间
+            ├── test_navigation_sim_launch.py  #   D60/D61：/map 与生命周期、静态层订阅
             ├── test_navigation_sim_tf_remap.py  #   M12：Nav2 进 namespace 后 tf 话题须拉回绝对名
             ├── test_navigation_sim_zero_noise.py  #   A15：导航→定位→仿真零噪声开关透传回归
             ├── test_tune_configs.py           #   调车视图话题白名单 + gz GUI 插件名

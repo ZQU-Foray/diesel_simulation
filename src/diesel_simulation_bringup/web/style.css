@@ -1,0 +1,105 @@
+:root {
+    color-scheme: dark;
+    font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    background: #101720;
+    color: #edf3f8;
+    --surface: #18232f;
+    --border: #324353;
+    --muted: #b3c3d0;
+    --ready: #72e3ca;
+    --waiting: #f2c284;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+main { max-width: 1480px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 56px); }
+header, .section-heading, .map-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+header { margin-bottom: 24px; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(24px, 4vw, 32px); margin-bottom: 5px; }
+h2 { font-size: 16px; }
+#namespace, .legend, .map-footer, dd { color: var(--muted); font-size: 13px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 310px); gap: 16px; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+.section-heading, .map-footer { padding: 14px 16px; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid #7e8d99; }
+.legend .red { border-color: #ff7878; }
+.legend .blue { border-color: #66cbff; }
+.legend .robot { background: #008b75; border-color: #72e3ca; border-radius: 50%; }
+.legend .planned { background: #2563eb; }
+.legend .estimated { background: #008b75; }
+.legend .truth { background: #be6819; }
+.map-options, #scene-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.map-options { padding: 0 16px 12px; color: var(--muted); font-size: 13px; }
+.map-options label { display: inline-flex; align-items: center; gap: 5px; }
+.map-options button[aria-pressed="true"] { border-color: var(--ready); color: var(--ready); }
+#slice-value { width: 78px; font-variant-numeric: tabular-nums; }
+.map-options input { accent-color: var(--ready); }
+#scene-status { color: var(--waiting); }
+.map-stage {
+    display: grid;
+    place-items: center;
+    position: relative;
+    height: clamp(280px, 62vh, 720px);
+    background: #0c141c;
+    border-block: 1px solid var(--border);
+    color: var(--muted);
+}
+.map-stage canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+.map-stage canvas[data-selectable="true"] { cursor: crosshair; }
+.map-footer { font-variant-numeric: tabular-nums; }
+.health { align-self: start; padding-bottom: 4px; }
+output { display: inline-block; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; }
+#readiness { margin: 0 16px 8px; }
+[data-level="ready"] { color: var(--ready); }
+[data-level="warning"], [data-level="waiting"] { color: var(--waiting); }
+dl { margin: 0; padding: 0 16px; }
+.check { padding: 9px 0; border-top: 1px solid var(--border); }
+dt { font-size: 13px; font-weight: 600; }
+dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+.section-body { padding: 0 16px 16px; }
+#goal-form, .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+#goal-form label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+#goal-form input { width: 104px; }
+.actions { margin: 10px 0; }
+button, input {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+    background: #202f40;
+    color: inherit;
+    font: inherit;
+}
+button { cursor: pointer; }
+button:enabled:hover { border-color: var(--ready); }
+button:disabled { opacity: .5; cursor: default; }
+#execute:enabled { background: #145d56; }
+#cancel:enabled { background: #703941; }
+#task-status, #test-status, #command-error { margin-top: 8px; font-size: 14px; }
+#command-error { color: #ffabae; }
+#test-output { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+
+@media (max-width: 780px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .map-stage { height: auto; aspect-ratio: 16 / 11; }
+}

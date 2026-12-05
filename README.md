@@ -25,6 +25,7 @@ ZQU-Foray 的 RMUL 2027 3v3 **场地仿真仓**：在 Gazebo 里搭出赛季场�
 | A11 | 链路自检 | `accept.py link` 打印 `link_state` / `hello_rtt_ms` / `status_hz` / `frame_errors` / `drop_detect_ms`，并在「握手未完成、状态帧断流（持续超过 500 ms）、失联未在 500 ms 内触发」时非零退出；加 `--expect-drop` 时额外要求「链路确实断过，且从最后一帧到判定断开 ≤ 540 ms」——由人停一端触发，停不下来就是 FAIL，不把「一直没断」当成「失联检测正常」 |
 | A12 | 里程计漂移可量 | `accept.py pio` 用开环运动（静止 → 直行 → 刹停）量 `/aft_mapped_to_init` 相对真值的**位移**误差：真值插值到里程计自己的 `header.stamp`、首帧刚体对齐，运动段 `max_xy_err ≤ 0.05 m` 且 `max_yaw ≤ 0.5°`；真值位移不足 `--min-path`（默认 1.0 m）时判 FAIL（车没走起来时「误差很小」是假象）。`--passive` 时不发 `cmd_vel`，只旁路观测，用来把「里程计漂了」与「先验图配准漂了」分开。阈值来自 D31 的 A/B 实测，不是拍脑袋 |
 | A13 | 非重复扫描质量 | `accept.py livox` 对 `/livox/lidar` 断言四项（D32）：**a1_nonrepeat** 相邻帧方向集合 novelty ≥ 0.5（规则网格重复图案会趋近 0，实测 0.96）；**a2_offset** 帧内 `offset_time` 严格递增、落 5 µs 网格、覆盖一帧 [80 ms, 100 ms)；**a3_rate** 帧率 ≈ 10 Hz（仿真时间）且 nominal 采样率 = 20000 方向/帧 × 帧率 ≈ 200k 方向/s（出点数由环境命中决定，不要求 200k 点/s）；**a4_msg** `line ∈ [0,4)`、`tag` 合法、`point_num` 与实际点数一致。四项全 PASS 才 verdict=PASS |
+| A14 | 本地浏览器仿真测试 | 浏览器显示与 Gazebo 同源的彩色俯视图、可调高度的碰撞几何剖面、导航栅格、定位与仿真真值轨迹及就绪状态。红蓝隧道按一致的净空规则生成导航开口，支承保持占据。切换显示高度时仍以 Nav2 的 `/map` 校验 XY 目标。支持同命令打开 Gazebo 与网页服务、点选预览、确认执行、取消及既有验收用例。仿真重启时淘汰旧状态，目标执行和验收互斥。 |
 | A15 | IMU 优先定位最小仿真实验链 | 在同一可重复开环轨迹上保存 `/clock`、原始 `/livox/imu`、同帧 `/livox/lidar`（CustomMsg）及 `/livox/lidar_points`（PointCloud2）、Gazebo 物理位姿独立真值和定位状态。先在独立零噪声配置验证采样时间、TF/外参、轨迹位移（缺真值、零戳或不对齐不能判精度），再分别施加 IMU 偏置／噪声和雷达遮挡／断流，记录种子、故障窗口、轨迹误差、失联漂移、`state`/`pose_valid` 失效与恢复时序。录制与回放保留时钟/QoS/帧/元数据，使现有 point_lio 与后续候选消费可比输入；无故障关卡未过不得宣称故障精度通过。A2/A12 原判据独立回归，故障无自造 PASS 阈值；候选接口与实车 IMU 标定未提供前明确标阻塞／待实车校准，轮速仅当平台真实提供且有价值时接入。 |
 
 进度与阶段划分见 `plan.md`；关键取舍见 `decision.md`。
@@ -148,7 +149,7 @@ gz-sim 场地世界 (rmul_2027.sdf)
 
 先验地图与栅格**同源**：两者都从场地网格派生，因此定位与 Nav2 不会各说各话。
 不过两者的**判据不同**：定位吃官方 PGM 的稠密占据面，Nav2 需要底盘可通行栅格，
-由 `make_nav_map.py` 从官方图派生并只打开隧道顶投影（`decision.md` D16）。
+由 `make_nav_map.py` 从官方图派生，只清除红蓝两侧隧道开放段的顶板投影及其横向边缘（`decision.md` D16/D63）。
 
 ## 5. 复现
 
@@ -190,6 +191,32 @@ ros2 run diesel_simulation_bringup accept.py pio --settle 8 --stop 4
 `accept.py` 每条子命令只打印单行 `key=value` 并给出 `verdict=PASS|FAIL`，
 判据与 `decision.md` D13（A2）、D18（验收脚本入库）、D31（A12）一致；没有真值时它会打印
 `ground_truth=none` 而不是假装通过。
+
+### 5.1 浏览器仿真测试（A14）
+
+在 Ubuntu 22.04 的 ROS Humble 工作区构建 `diesel_simulation_bringup`，加载该工作区的
+`install/setup.bash`，再同时启动仿真、Gazebo 窗口与网页服务：
+
+```bash
+ros2 run diesel_simulation_bringup sim_up.sh --web --gui
+```
+
+浏览器打开 <http://localhost:18777/>。只用网页时可省略 `--gui`。端口冲突时用 `--web-port 18778` 配置。已有仿真实例时，
+在同一 `ROS_DOMAIN_ID` 与安装环境运行 `ros2 run diesel_simulation_bringup browser_nav.py` 即可附着。
+`sim_up.sh --web --no-nav` 或网页节点参数 `allow_control:=false` 提供只读诊断。
+
+彩色俯视图使用 Gazebo 场地的网格、材质和贴图。红框和蓝框标出两侧的隧道开口。拖动高度滑块
+或输入米数可查看网格的水平剖面，范围 0–0.420 m，步长 0.005 m。可用 0.150 m、0.260 m
+和 0.280 m 分别查看顶板下方、顶板内部和顶板上方。
+
+勾选「导航占据」可叠加 Nav2 的全局 `/map`，粉色为占据，灰蓝色为未知。点击导航和路线预览
+始终使用 `/map`。蓝色为预览路径，绿色为定位轨迹，橙色为 Gazebo 物理真值轨迹。点击地图或输入 `map` 坐标后
+预览路径，查看目标和朝向，再确认执行。修改坐标或朝向后需要重新预览。取消后等待 Nav2 返回终态。
+仿真暂停或状态过期时，页面会更新就绪诊断并拒绝提交新目标。时钟回拨会作废旧预览并中止浏览器
+发起的验收。导航地图变化会作废旧预览并中止正在进行的穿隧道验收。
+
+验收区通过 `accept.py` 执行 `ready`、`a2`、`a3` 和 `livox`，保留原有判据和退出码。
+穿隧道验收会发起独立导航，结束当前任务后再执行。网页服务绑定回环地址。
 
 ## 6. 地图判定口径（勿改而不留痕）
 
