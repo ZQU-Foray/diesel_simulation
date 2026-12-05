@@ -1306,3 +1306,8 @@ Navigation Action 进入终态时清除上一条距离反馈。
 
 栅格生成与场地网页共用 `diesel_sim_tools.map_geometry` 提供的 PGM 读取和隧道开放段坐标。
 仓库源码中的 `make_nav_map.py` 直接读取同一份库，保留尚未构建工作区时的派生地图入口。
+
+`diesel_simulation_web` 安装网页后端和静态资源。导航 launch 从该包启动节点，并通过
+`profile_share` 和 `accept_executable` 提供配置共享目录与已安装的验收脚本。
+网页包对启动包无反向包依赖。原 `ros2 run diesel_simulation_bringup browser_nav.py` 入口
+负责提供相同配置，仍可直接附着。场地图与导航栅格的联合测试留在拥有派生地图的启动包。

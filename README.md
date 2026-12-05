@@ -61,6 +61,7 @@ diesel_simulation/
 │   │   ├── scan_mode/mid360.csv.gz    # 官方角度表（800000 点 = 40 帧 × 20000）
 │   │   ├── src/                       # 纯核心 pattern + GpuRays 采样插件
 │   │   └── test/                      # pattern 单测 + 包断言
+│   ├── diesel_simulation_web/         # 浏览器后端、静态网页与诊断
 │   └── diesel_simulation_bringup/     # 装配层（launch / profile / 桥接契约 / 地图 / 脚本）
 │       ├── map/rmul_2027/            # PCD + PGM + manifest.yaml（定位侧输入）
 │       ├── map/nav2/                 # 派生导航栅格（只清隧道顶投影，见 D16）
@@ -195,15 +196,17 @@ ros2 run diesel_simulation_bringup accept.py pio --settle 8 --stop 4
 
 ### 5.1 浏览器仿真测试（A14）
 
-在 Ubuntu 22.04 的 ROS Humble 工作区构建 `diesel_simulation_bringup`，加载该工作区的
-`install/setup.bash`，再同时启动仿真、Gazebo 窗口与网页服务：
+在 Ubuntu 22.04 的 ROS Humble 工作区构建 `diesel_simulation_bringup` 及其依赖。
+网页由 `diesel_simulation_web` 提供，启动包负责传入场地、机器人配置和验收脚本路径。
+加载工作区的 `install/setup.bash` 后，同时启动仿真、Gazebo 窗口与网页服务：
 
 ```bash
 ros2 run diesel_simulation_bringup sim_up.sh --web --gui
 ```
 
-浏览器打开 <http://localhost:18777/>。只用网页时可省略 `--gui`。端口冲突时用 `--web-port 18778` 配置。已有仿真实例时，
-在同一 `ROS_DOMAIN_ID` 与安装环境运行 `ros2 run diesel_simulation_bringup browser_nav.py` 即可附着。
+浏览器打开 <http://localhost:18777/>。需要无界面运行 Gazebo 时可省略 `--gui`。端口冲突时用
+`--web-port 18778` 配置。已有仿真实例时，在同一 `ROS_DOMAIN_ID` 与安装环境运行
+`ros2 run diesel_simulation_bringup browser_nav.py` 即可附着。
 `sim_up.sh --web --no-nav` 或网页节点参数 `allow_control:=false` 提供只读诊断。
 
 彩色俯视图使用 Gazebo 场地的网格、材质和贴图。红框和蓝框标出两侧的隧道开口。拖动高度滑块

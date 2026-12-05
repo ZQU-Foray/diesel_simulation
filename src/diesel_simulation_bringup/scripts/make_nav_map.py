@@ -53,7 +53,11 @@ source_tools = pathlib.Path(__file__).resolve().parents[2] / "diesel_sim_tools"
 if (source_tools / "diesel_sim_tools" / "map_geometry.py").is_file():
     sys.path.insert(0, str(source_tools))
 
-from diesel_sim_tools.map_geometry import read_pgm, read_pgm_yaml, tunnel_open_rectangles
+from diesel_sim_tools.map_geometry import (
+    read_pgm,
+    read_pgm_yaml,
+    tunnel_open_rectangles,
+)
 
 # 官方图与 yaml 的栅格参数必须一致，漂移时直接报错而不是悄悄派生错图
 EXPECTED_RESOLUTION = 0.025

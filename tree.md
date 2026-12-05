@@ -148,6 +148,24 @@ diesel_simulation/
     │       ├── pattern_test.cpp               #   34 断言：角度表 / 采样 / 帧生成
     │       ├── test_pattern.py                #   纯核心 pytest
     │       └── test_package.py                #   包断言
+    ├── diesel_simulation_web/                 # 浏览器仿真测试（A14）
+    │   ├── package.xml                        #   网页服务的运行依赖
+    │   ├── CMakeLists.txt                      #   安装 Python 包、入口、静态网页和注册定向测试
+    │   ├── diesel_simulation_web/
+    │   │   ├── __init__.py                     #   浏览器仿真测试包
+    │   │   ├── browser_nav.py                  #   地图、定位、真值与 Nav2 就绪快照
+    │   │   ├── browser_nav_http.py             #   回环 HTTP、静态资源和命令队列
+    │   │   ├── browser_nav_actions.py          #   Nav2 预览、执行、取消与结果
+    │   │   ├── browser_scene.py                #   Gazebo 网格俯视投影和高度剖面
+    │   │   └── browser_nav_tests.py            #   固定的验收用例与进程结果
+    │   ├── scripts/
+    │   │   └── browser_nav.py                  #   网页 ROS 节点可执行入口
+    │   ├── web/
+    │   │   ├── index.html                      #   浏览器仿真测试页
+    │   │   ├── app.js                          #   地图绘制与 ROS 快照轮询
+    │   │   └── style.css                       #   测试页布局和状态样式
+    │   └── test/
+    │       └── test_browser_nav.py             #   TF、导航任务和独立验收脚本入口
     └── diesel_simulation_bringup/              # 启动层：把仿真器接到本仓算法上
         ├── package.xml                        #   ament_cmake，exec_depend 上游与自研包
         ├── CMakeLists.txt                     #   安装 launch/config/rviz/models/map + scripts
@@ -167,10 +185,6 @@ diesel_simulation/
         ├── rviz/
         │   ├── sim.rviz                       #   验收最小集视图（TF / 原始点云 / 先验图）
         │   └── tune.rviz                      #   调车全量视图（代价图 / 规划 / 工具位）
-        ├── web/
-        │   ├── index.html                     #   浏览器仿真测试页
-        │   ├── app.js                         #   地图绘制与 ROS 快照轮询
-        │   └── style.css                      #   测试页布局和状态样式
         ├── map/
         │   ├── rmul_2027/
         │   │   ├── rmul_2027.pcd              #   定位先验点云（由网格采样）
@@ -195,14 +209,9 @@ diesel_simulation/
         │   ├── sim_up.sh                      #   一键起整链（--tune 调车视图；--web 浏览器）
         │   ├── tune_rqt.sh                    #   调车 rqt 面板组（缺哪个少哪个）
         │   ├── tune_report.py                 #   话题/TF/定位健康快照（--json 可脚本化）
-        │   ├── browser_nav.py                 #   地图、定位、真值与 Nav2 就绪快照
-        │   ├── browser_nav_http.py            #   回环 HTTP、静态资源和命令队列
-        │   ├── browser_nav_actions.py         #   Nav2 预览、执行、取消与结果
-        │   ├── browser_scene.py               #   Gazebo 网格俯视投影和高度剖面
-        │   └── browser_nav_tests.py           #   固定的验收用例与进程结果
+        │   └── browser_nav.py                 #   兼容入口：用启动包配置附着网页节点
         └── test/
-            ├── test_browser_nav.py            #   A14：TF 共同时间、地图回拨、目标与验收互斥
-            ├── test_browser_scene.py          #   A14：显示材质、隧道剖面与 HTTP 高度范围
+            ├── test_browser_scene.py          #   A14：实景剖面与派生导航地图集成回归
             ├── conftest.py                    #   pytest 收集期补 ROS 环境（缺则整进程重跑一次）
             ├── test_pcd_align.py              #   A5：点云投影 vs 官方地图 IoU
             ├── test_manifest.py               #   A4：清单契约 + 篡改检测
@@ -228,6 +237,7 @@ diesel_simulation/
 |---|---|---|
 | `diesel_rmul_2027_field` | 场地几何、材质、地图基准、场地规格文档 | 不放 launch、不写节点 |
 | `diesel_simulation_bringup` | 世界组装、机器人 spawn、桥接、参数、一键脚本 | 不实现定位/导航算法（那是 `diesel_localization` / `diesel_navigation`） |
+| `diesel_simulation_web` | 网页资源、观测服务、Nav2 操作与验收回执 | 场地、机器人与验收工具路径由启动方提供 |
 | `diesel_sim_mcu` | 过渡桥：上位机侧 RoboLink 会话 ↔ gz 车体速度（D30） | 不实现协议编解码（用 `diesel_platform::link`）；不驱动云台/发射机构 |
 | `diesel_sim_livox` | Livox Mid-360 非重复扫描：官方角度表 + GpuRays 进程内采样，同帧发 CustomMsg + PointCloud2（D32） | 不做帧内运动畸变的物理仿真（单帧瞬时快照采样）；不实现定位算法 |
 | `map/rmul_2027` | 定位侧先验（点云 + 栅格 + 清单） | 不做运行时修改；重新生成靠脚本 |

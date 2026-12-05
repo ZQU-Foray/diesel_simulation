@@ -411,6 +411,7 @@ def main() -> int:
     try:
         problems = problems_in()
         test_costmaps_subscribe_to_shared_map()
+        test_web_node_gets_bringup_inputs()
     except AssertionError as exc:
         print(f"FAIL：{exc}")
         return 1
@@ -438,6 +439,31 @@ def test_costmaps_subscribe_to_shared_map():
     for name in ("local_costmap", "global_costmap"):
         static = params[name][name]["ros__parameters"]["static_layer"]
         assert static.get("map_topic") == MAP_TOPIC, f"{name} 未订阅 {MAP_TOPIC}"
+
+
+def test_web_node_gets_bringup_inputs():
+    """网页包由导航 launch 启动，配置与验收入口来自启动包。"""
+    from unittest.mock import patch
+
+    from launch_ros.substitutions import FindPackagePrefix
+
+    _, context = _produced()
+    nodes = [
+        node
+        for node, _ in _scoped().values()
+        if _text(node.node_executable, context) == "browser_nav.py"
+    ]
+    assert len(nodes) == 1
+    node = nodes[0]
+    assert _text(node.node_package, context) == "diesel_simulation_web"
+    assert _condition_argument(node) == "web"
+    with patch.object(FindPackagePrefix, "perform", return_value="/sim/install"):
+        params = _parameters(node, context)
+    assert params["profile_share"] == str(PKG_DIR)
+    assert pathlib.Path(params["accept_executable"]) == (
+        pathlib.Path("/sim/install") / "lib" / PKG_NAME / "accept.py"
+    )
+    assert params["allow_control"] == context.launch_configurations["start_nav2"]
 
 
 def _cleanup() -> None:
