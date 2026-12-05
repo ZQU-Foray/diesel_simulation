@@ -113,6 +113,7 @@ diesel_simulation/
     │   │   ├── engine_gz.py                   #   gz 启动参数：资源路径 / 世界 / spawn / 真值
     │   │   ├── bridge.py                      #   桥接契约：加载、模板渲染、参数与重映射
     │   │   ├── profile.py                     #   场地与机器人规格读取 + 桥接占位符上下文
+    │   │   ├── map_geometry.py                #   PGM 读取与红蓝隧道开放段坐标
     │   │   ├── experiment_eval.py             #   A15：物理真值同戳核验及可信采样时刻/base 外参换算
     │   │   └── lio_eval.py                    #   里程计漂移口径：真值插值 + 刚体对齐（D31）
     │   └── test/

@@ -9,6 +9,7 @@ from pathlib import Path
 
 BRINGUP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BRINGUP / "scripts"))
+sys.path.insert(0, str(BRINGUP.parent / "diesel_sim_tools"))
 
 from browser_scene import BACKGROUND, BrowserScene
 from make_nav_map import read_pgm

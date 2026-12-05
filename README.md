@@ -171,6 +171,7 @@ colcon test --packages-select diesel_rmul_2027_field diesel_simulation_bringup
 python3 src/diesel_simulation_bringup/scripts/make_nav_map.py \
     --official-pgm src/diesel_rmul_2027_field/maps/rmul_2027/rmul_2027.pgm \
     --official-yaml src/diesel_rmul_2027_field/maps/rmul_2027/rmul_2027.yaml \
+    --parameters src/diesel_rmul_2027_field/maps/rmul_2027/parameters.json \
     --out-pgm src/diesel_simulation_bringup/map/nav2/rmul_2027_nav.pgm \
     --out-yaml src/diesel_simulation_bringup/map/nav2/rmul_2027_nav.yaml
 
