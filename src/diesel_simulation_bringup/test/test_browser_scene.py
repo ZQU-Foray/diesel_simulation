@@ -8,10 +8,11 @@ import zlib
 from pathlib import Path
 
 BRINGUP = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(BRINGUP / "scripts"))
+sys.path.insert(0, str(BRINGUP.parent / "diesel_simulation_web"))
+sys.path.insert(0, str(BRINGUP.parent / "diesel_sim_tools"))
 
-from browser_scene import BACKGROUND, BrowserScene
-from make_nav_map import read_pgm
+from diesel_sim_tools.map_geometry import read_pgm
+from diesel_simulation_web.browser_scene import BACKGROUND, BrowserScene
 
 
 class BrowserSceneTest(unittest.TestCase):

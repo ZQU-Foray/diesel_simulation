@@ -198,7 +198,7 @@ jobs:
   # ---- ROS 2 构建与测试 ----
   # 本仓的运行时依赖里有多个只存在于容器镜像内的上游包（point_lio、
   # ign_sim_pointcloud_tool、diesel_localization_ros 等），apt/rosdep 拿不到；
-  # 它们是 exec_depend，rosdep 用 -r 跳过即可，不影响本仓两个包的 colcon 构建。
+  # 它们是 exec_depend，rosdep 用 -r 跳过即可，不影响本仓的 colcon 构建。
   # 整链仿真验证（A0–A7）不在 CI 里跑：软件渲染的 Gazebo 在 runner 上不稳定，
   # 由 docker/ 镜像 + 本地容器回归承担（见 plan.md 的验收章节）。
   build-ros2:
@@ -245,10 +245,12 @@ jobs:
           # "executable ... not found on the libexec directory"
           ros2 pkg executables diesel_simulation_bringup | tee /tmp/exes.txt
           for exe in make_pcd.py make_manifest.py make_nav_map.py set_initial_pose.py \
-                     accept.py sim_up.sh; do
+                     accept.py sim_up.sh browser_nav.py; do
             grep -qx "diesel_simulation_bringup $exe" /tmp/exes.txt \
               || { echo "::error::ros2 pkg executables 缺少 $exe"; exit 1; }
           done
+          ros2 pkg executables diesel_simulation_web \
+            | grep -qx "diesel_simulation_web browser_nav.py"
           # launch 文件必须能被解析（--show-args 不启动任何进程）
           for launch_file in simulation.launch.py localization_sim.launch.py \
                             navigation_sim.launch.py; do

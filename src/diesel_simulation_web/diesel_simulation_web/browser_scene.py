@@ -10,7 +10,11 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs
 
-from make_nav_map import read_pgm, read_pgm_yaml, tunnel_open_rectangles
+from diesel_sim_tools.map_geometry import (
+    read_pgm,
+    read_pgm_yaml,
+    tunnel_open_rectangles,
+)
 
 # Five millimeters resolve the metal roof's 20 mm thickness.
 HEIGHT_STEP_M = 0.005

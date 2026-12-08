@@ -5,7 +5,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
 
 CHECKS = frozenset(("ready", "a2", "a3", "livox"))
 # Each acceptance command prints a short result. Cap verbose diagnostics in HTTP.
@@ -17,8 +16,17 @@ STOP_GRACE_S = 8.0
 class AcceptanceRun:
     """Retain the output and real exit code of one accept.py invocation."""
 
-    def __init__(self, namespace, field, robot):
-        self.args = ["--namespace", namespace, "--field", field, "--robot", robot]
+    def __init__(self, executable, namespace, field, robot):
+        self.argv = [
+            sys.executable,
+            executable,
+            "--namespace",
+            namespace,
+            "--field",
+            field,
+            "--robot",
+            robot,
+        ]
         self.process = None
         self.output = None
         self.run = None
@@ -37,15 +45,9 @@ class AcceptanceRun:
             raise ValueError("已有验收在执行")
         # 保留文件句柄，等子进程退出后再读取并关闭。
         output = tempfile.TemporaryFile()  # noqa: SIM115
-        argv = [
-            sys.executable,
-            str(Path(__file__).with_name("accept.py")),
-            *self.args,
-            check,
-        ]
         try:
             self.process = subprocess.Popen(
-                argv, stdout=output, stderr=subprocess.STDOUT
+                [*self.argv, check], stdout=output, stderr=subprocess.STDOUT
             )
         except OSError as error:
             output.close()

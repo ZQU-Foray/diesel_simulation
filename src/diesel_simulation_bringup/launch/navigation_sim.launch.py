@@ -36,8 +36,9 @@ from launch.actions import (
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node, PushRosNamespace
+from launch_ros.substitutions import FindPackagePrefix
 
 from diesel_sim_tools import profile as sim_profile
 
@@ -231,7 +232,7 @@ def _assemble(context, share_dir):
     )
 
     browser = Node(
-        package="diesel_simulation_bringup",
+        package="diesel_simulation_web",
         executable="browser_nav.py",
         name="browser_nav",
         output="screen",
@@ -243,6 +244,15 @@ def _assemble(context, share_dir):
                 "base_frame": robot.base_frame,
                 "field": field.name,
                 "robot": robot.name,
+                "profile_share": share_dir,
+                "accept_executable": PathJoinSubstitution(
+                    [
+                        FindPackagePrefix("diesel_simulation_bringup"),
+                        "lib",
+                        "diesel_simulation_bringup",
+                        "accept.py",
+                    ]
+                ),
                 "allow_control": LaunchConfiguration("start_nav2"),
             }
         ],

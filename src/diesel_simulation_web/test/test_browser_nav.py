@@ -6,12 +6,13 @@ import io
 import os
 import signal
 import sys
+import tempfile
 import time
 import unittest
 from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import rclpy
 from action_msgs.msg import GoalStatus
@@ -23,7 +24,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rosgraph_msgs.msg import Clock
 
-BRINGUP = Path(__file__).resolve().parents[1]
+WEB = Path(__file__).resolve().parents[1]
 # 为 CI 共享执行器上的 DDS 发现预留时间，轮询时按条件提前结束等待。
 DISCOVERY_TIMEOUT_S = 5.0
 
@@ -41,6 +42,11 @@ class BrowserNavigationTest(unittest.TestCase):
     def setUp(self):
         # 每个测试进程使用独立命名空间，测试端口由操作系统分配。
         self.namespace = f"/test_browser_nav_{os.getpid()}"
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        profile_dir = str(Path(directory.name) / "profiles")
+        accept_script = Path(directory.name) / "accept-test.py"
+        accept_script.touch()
         rclpy.init(
             args=[
                 "--ros-args",
@@ -48,16 +54,38 @@ class BrowserNavigationTest(unittest.TestCase):
                 "port:=0",
                 "-p",
                 f"robot_namespace:={self.namespace}",
+                "-p",
+                f"profile_share:={profile_dir}",
+                "-p",
+                f"accept_executable:={accept_script}",
                 "-r",
                 f"/map:={self.namespace}/isolated_map",
             ]
         )
         self.addCleanup(rclpy.try_shutdown)
-        self.observer = importlib.import_module("browser_nav").BrowserNavigation(
-            BRINGUP / "web"
+        module = importlib.import_module("diesel_simulation_web.browser_nav")
+        field = SimpleNamespace(
+            goal=(2.0, 7.4, 0.0), tunnel_rect=(1.0, 2.0, 3.0, 4.0), web_scene=None
         )
+        robot = SimpleNamespace(
+            base_frame="base_footprint", lidar=SimpleNamespace(pose=(0.0,) * 6)
+        )
+        with (
+            patch.object(
+                module.profile, "load_field_named", return_value=field
+            ) as load_field,
+            patch.object(
+                module.profile, "load_robot_named", return_value=robot
+            ) as load_robot,
+        ):
+            self.observer = module.BrowserNavigation(WEB / "web")
         self.addCleanup(self.observer.destroy_node)
         self.addCleanup(self.observer.server.server_close)
+        load_field.assert_called_once_with(profile_dir, "")
+        load_robot.assert_called_once_with(profile_dir, "")
+        self.assertEqual(
+            self.observer.acceptance.argv[:2], [sys.executable, str(accept_script)]
+        )
 
     def spin_until(self, condition):
         """执行观测节点的回调，直到 DDS 条件满足。"""
@@ -164,8 +192,8 @@ class BrowserNavigationTest(unittest.TestCase):
 
 class BrowserAcceptanceTest(unittest.TestCase):
     def test_scene_change_interrupts_a3_and_reports_the_child_exit(self):
-        module = importlib.import_module("browser_nav_tests")
-        acceptance = module.AcceptanceRun("/diesel/sentry", "", "")
+        module = importlib.import_module("diesel_simulation_web.browser_nav_tests")
+        acceptance = module.AcceptanceRun("accept.py", "/diesel/sentry", "", "")
         child = acceptance.process = Mock()
         child.poll.return_value = None
         acceptance.run = {"check": "a3", "state": "running", "exit_code": None}
@@ -185,10 +213,30 @@ class BrowserAcceptanceTest(unittest.TestCase):
         self.assertIn("导航地图发生变化\na3 result=CANCELED", acceptance.run["output"])
         self.assertFalse(acceptance.busy)
 
+    def test_acceptance_uses_configured_executable_and_returns_its_exit_code(self):
+        module = importlib.import_module("diesel_simulation_web.browser_nav_tests")
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "verify.py"
+            script.write_text(
+                "import sys\nprint(' '.join(sys.argv[1:]))\nsys.exit(7)\n",
+                encoding="utf-8",
+            )
+            acceptance = module.AcceptanceRun(str(script), "/test", "arena", "robot")
+            acceptance.start("ready")
+            self.addCleanup(acceptance.stop)
+            acceptance.process.wait(timeout=3)
+            acceptance.update()
+            self.assertEqual(acceptance.run["exit_code"], 7)
+            self.assertEqual(acceptance.run["state"], "failed")
+            self.assertEqual(
+                acceptance.run["output"],
+                "--namespace /test --field arena --robot robot ready",
+            )
+
 
 class NavigationTaskTest(unittest.TestCase):
     def setUp(self):
-        module = importlib.import_module("browser_nav_actions")
+        module = importlib.import_module("diesel_simulation_web.browser_nav_actions")
         self.planner = Mock()
         self.navigator = Mock()
         self.task = module.NavigationTask(self.planner, self.navigator, "map")
@@ -242,7 +290,7 @@ class NavigationTaskTest(unittest.TestCase):
 
     def test_target_validation_uses_rotated_grid_and_rejects_occupied_cells(self):
         validated_target = importlib.import_module(
-            "browser_nav_actions"
+            "diesel_simulation_web.browser_nav_actions"
         ).validated_target
         grid = {
             "origin": {"x": 2.0, "y": 3.0, "yaw": 1.5707963267948966},
@@ -263,5 +311,4 @@ if __name__ == "__main__":
     if importlib.util.find_spec("diesel_localization_ros") is None:
         print("跳过：缺少 diesel_localization_ros")
         sys.exit(77)
-    sys.path.insert(0, str(BRINGUP / "scripts"))
     unittest.main()
